@@ -1,0 +1,71 @@
+namespace hemogoblin
+
+fn draw_series(s: State, mut v: ui.View<Msg>) {
+    let ground = v.style(ui.Style { bg: .Some(color(GROUND)) })
+    v.stack("series", ui.Box { w: .Fill, h: .Fill, style: ground }) { mut v =>
+        draw_backdrop(s, s.show.card.backdrop.clone(), mut v)
+        draw_header(mut v, s.show.card, SERIES_TOP, HEADER_WIDTH, 1u64, 2u64)
+        draw_seasons(s, mut v)
+        draw_episodes(s, mut v)
+        if s.offline { draw_offline(s, mut v) }
+    }
+}
+
+fn draw_seasons(s: State, mut v: ui.View<Msg>) {
+    if s.show.seasons.len() == 0u64 { return }
+    let font = ui.Font.sized(ROW_TITLE_SIZE, FONT_STRONG)
+    let names: Vec<str> = Vec.new()
+    let widths: Vec<f32> = Vec.new()
+    let i = 0u64
+    while i < s.show.seasons.len() {
+        let name = fit(mut v, s.show.seasons[i], font, SEASON_NAME_WIDTH)
+        widths.push(v.measure_text(name, font) + 2.0 * PILL_PADDING)
+        names.push(name)
+        i += 1u64
+    }
+    let shift = v.spring("seasons-${s.show.card.id}", season_shift(widths, s.show.season), ui.motion.SWIFT)
+    let x = PAGE_MARGIN - PILL_PADDING - shift
+    let j = 0u64
+    while j < names.len() {
+        let current = j == s.show.season
+        if x + widths[j] > 0.0 && x < SCREEN_WIDTH {
+            draw_button(mut v, "season-${j}", names[j].clone(), x, SEASONS_TOP, widths[j], current && s.show.on_seasons, current)
+        }
+        x += widths[j] + MENU_GAP
+        j += 1u64
+    }
+}
+
+fn draw_episodes(s: State, mut v: ui.View<Msg>) {
+    let episodes = season_episodes(s.show)
+    let column = episode_column(s.show)
+    let shift = v.spring("episodes-${s.show.season}", row_shift(episodes.len(), column, true), ui.motion.SWIFT)
+    let pitch = WIDE_WIDTH + CARD_GAP
+    let first = (shift / pitch).to_u64()
+    let first = if first > 0u64 { first - 1u64 } else { 0u64 }
+    let i = first
+    while i < episodes.len() && i < first + 7u64 {
+        if !(i == column && !s.show.on_seasons) {
+            draw_episode(s, mut v, episodes[i], PAGE_MARGIN + i.to_f32() * pitch - shift, false)
+        }
+        i += 1u64
+    }
+    if column < episodes.len() {
+        let chosen = episodes[column].clone()
+        if !s.show.on_seasons {
+            draw_episode(s, mut v, chosen, PAGE_MARGIN + column.to_f32() * pitch - shift, true)
+        }
+        let at = open_at(mut v, "episode-text", PAGE_MARGIN, EPISODE_TEXT_TOP)
+        let text = v.open_col("episode-overview", ui.Box { w: .Fixed(EPISODE_TEXT_WIDTH) })
+        draw_paragraph(mut v, "episode-paragraph", chosen.overview, EPISODE_TEXT_WIDTH, 2u64, SOFT_INK)
+        v.end(move text)
+        v.end(move at)
+    }
+}
+
+fn draw_episode(s: State, mut v: ui.View<Msg>, card: Card, x: f32, selected: bool) {
+    let name = "episode-${card.id}"
+    draw_tile(s, mut v, card, true, name, x, EPISODES_TOP, selected)
+    let title = "${card.number} · ${card.episode_name}"
+    draw_caption(mut v, name, title, card.duration, x, EPISODES_TOP + WIDE_HEIGHT + 20.0, WIDE_WIDTH)
+}

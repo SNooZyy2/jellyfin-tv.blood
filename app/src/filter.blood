@@ -1,0 +1,139 @@
+namespace hemogoblin
+
+const SORT_TITLE: u64 = 0u64
+const BUTTON_SORT: u64 = 0u64
+const BUTTON_GENRE: u64 = 1u64
+const BUTTON_DECADE: u64 = 2u64
+const BUTTON_UNPLAYED: u64 = 3u64
+const BUTTON_RESET: u64 = 4u64
+
+fn filtered(g: Grid) -> bool {
+    g.genre != "" || g.decade != 0u64 || g.unplayed
+}
+
+fn bar_length(g: Grid) -> u64 {
+    if filtered(g) || g.sort != SORT_TITLE { BUTTON_RESET + 1u64 } else { BUTTON_RESET }
+}
+
+fn sorting(sort: u64) -> str {
+    if sort == SORT_TITLE { return "&sortBy=SortName&sortOrder=Ascending" }
+    let first = if sort == 1u64 { "DateCreated" } else if sort == 2u64 { "ProductionYear" } else { "CommunityRating" }
+    "&sortBy=${first},SortName&sortOrder=Descending,Ascending"
+}
+
+fn grid_terms(g: Grid) -> str {
+    let out = sorting(g.sort)
+    if g.genre != "" {
+        out.push("&genres=")
+        out.push(encoded(g.genre))
+    }
+    if g.decade != 0u64 {
+        out.push("&years=")
+        let year = g.decade
+        while year < g.decade + 10u64 {
+            if year != g.decade { out.push(",") }
+            out.push("${year}")
+            year += 1u64
+        }
+    }
+    if g.unplayed { out.push("&filters=IsUnplayed") }
+    out
+}
+
+fn decades(years: Vec<u32>) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new()
+    let decade = 2100u64
+    while decade >= 1870u64 {
+        let i = 0u64
+        while i < years.len() {
+            if years[i].to_u64() >= decade && years[i].to_u64() < decade + 10u64 {
+                out.push(decade)
+                break
+            }
+            i += 1u64
+        }
+        decade -= 10u64
+    }
+    out
+}
+
+fn choices(g: Grid) -> Vec<str> {
+    if g.button == BUTTON_SORT { return sort_names(g.lang) }
+    let out: Vec<str> = Vec.new()
+    out.push(all_label(g.lang))
+    let i = 0u64
+    if g.button == BUTTON_GENRE {
+        while i < g.genres.len() {
+            out.push(g.genres[i].clone())
+            i += 1u64
+        }
+    } else {
+        while i < g.decades.len() {
+            out.push(decade_name(g.lang, g.decades[i]))
+            i += 1u64
+        }
+    }
+    out
+}
+
+fn current_choice(g: Grid) -> u64 {
+    if g.button == BUTTON_SORT { return g.sort }
+    let i = 0u64
+    if g.button == BUTTON_GENRE {
+        while i < g.genres.len() {
+            if g.genres[i] == g.genre { return i + 1u64 }
+            i += 1u64
+        }
+    } else {
+        while i < g.decades.len() {
+            if g.decades[i] == g.decade { return i + 1u64 }
+            i += 1u64
+        }
+    }
+    0u64
+}
+
+fn button_label(g: Grid, button: u64, genre: str) -> str {
+    if button == BUTTON_SORT { return "${sort_label(g.lang)}: ${sort_names(g.lang)[g.sort]}" }
+    if button == BUTTON_GENRE {
+        let chosen = if genre == "" { all_label(g.lang) } else { genre.clone() }
+        return "${genre_label()}: ${chosen}"
+    }
+    if button == BUTTON_DECADE {
+        let chosen = if g.decade == 0u64 { all_label(g.lang) } else { decade_name(g.lang, g.decade) }
+        return "${decade_label(g.lang)}: ${chosen}"
+    }
+    if button == BUTTON_UNPLAYED { return unwatched_label(g.lang, g.unplayed) }
+    reset_label(g.lang)
+}
+
+fn take_choice(mut g: Grid) -> bool {
+    g.choosing = false
+    if g.choice == current_choice(g) { return false }
+    if g.button == BUTTON_SORT {
+        g.sort = g.choice
+    } else if g.button == BUTTON_GENRE {
+        g.genre = if g.choice == 0u64 { "" } else { g.genres[g.choice - 1u64].clone() }
+    } else {
+        g.decade = if g.choice == 0u64 { 0u64 } else { g.decades[g.choice - 1u64] }
+    }
+    true
+}
+
+fn press_bar(mut g: Grid) -> bool {
+    if g.button == BUTTON_UNPLAYED {
+        g.unplayed = !g.unplayed
+        return true
+    }
+    if g.button == BUTTON_RESET {
+        g.sort = SORT_TITLE
+        g.genre = ""
+        g.decade = 0u64
+        g.unplayed = false
+        g.button = BUTTON_SORT
+        return true
+    }
+    g.choosing = true
+    g.choice = current_choice(g)
+    false
+}

@@ -1,0 +1,103 @@
+namespace hemogoblin
+
+test "the interface is english unless german is asked for" {
+    assert language_of("") == .English
+    assert language_of("en") == .English
+    assert language_of("de") == .German
+    assert language_of("DE") == .German
+    let h = new_home()
+    assert h.rows[ROW_RESUME].title == "Continue watching"
+    assert h.rows[ROW_NEXT].title == "Next up"
+}
+
+test "german names the rows, also after signing out" {
+    let s = new_state("http://jellyfin", "t")
+    speak(mut s, .German, "de")
+    assert s.home.rows[ROW_RESUME].title == "Weiterschauen"
+    assert s.home.rows[ROW_NEXT].title == "Nächste Folgen"
+    assert s.home.rows[ROW_RATED].title == "Hoch bewertet und noch nicht gesehen"
+    assert s.home.rows[ROW_MOVIES].title == "Neu hinzugefügte Filme"
+    assert s.home.rows[ROW_SHOWS].title == "Neu hinzugefügte Serien"
+    sign_out(mut s)
+    assert s.home.rows[ROW_RESUME].title == "Weiterschauen"
+}
+
+test "german card facts, buttons and headlines" {
+    assert facts(.German, 0u32, .Some(61200000000u64)) == "1 Std. 42 Min."
+    assert verdict(.German, "FSK-12", .Some(7.4), .Some(94u32)) == "FSK-12  ·  Bewertung 7,4  ·  Kritiker 94 %"
+    assert verdict(.English, "FSK-12", .Some(7.4), .Some(94u32)) == "FSK-12  ·  Rating 7.4  ·  Critics 94%"
+    let card = Card { id: "a", title: "t" }
+    card.position = 50230000000u64
+    assert buttons(.German, card)[0u64] == "Fortsetzen ab 1:23:43"
+    assert buttons(.German, card)[1u64] == "Von vorn"
+    assert headline(.German, "HasLikedActor", "X") == "Mehr mit X"
+    assert theme_title(.German, 13u64) == "Ums Überleben"
+    assert theme_title(.English, 13u64) == "Survival"
+}
+
+test "the grid takes its language from the app" {
+    let s = new_state("http://jellyfin", "t")
+    speak(mut s, .German, "de")
+    open_grid(mut s, "lib", "Filme", "Movie")
+    assert button_label(s.grid, BUTTON_SORT, "") == "Sortierung: Titel"
+    assert button_label(s.grid, BUTTON_GENRE, "") == "Genre: Alle"
+    s.grid.decade = 1990u64
+    assert button_label(s.grid, BUTTON_DECADE, "") == "Jahrzehnt: 1990er"
+    assert button_label(s.grid, BUTTON_UNPLAYED, "") == "Ungesehen: Nein"
+}
+
+test "german track names" {
+    assert track_name(.German, Track { audio: true, id: 1u64, language: "ger", codec: "ac3", channels: 6u64 }) == "Deutsch · AC3 5.1"
+    assert track_name(.German, Track { audio: false, id: 2u64, language: "eng", impaired: true }) == "Englisch (SDH)"
+    assert track_name(.German, writing(3u64, "ger", true)) == "Deutsch (erzwungen)"
+    assert track_name(.English, Track { audio: false, id: 4u64 }) == "Track 4"
+    assert track_name(.German, Track { audio: false, id: 4u64 }) == "Spur 4"
+}
+
+test "the preferred audio language follows the interface unless it is set" {
+    assert audio_of("", .English) == "en"
+    assert audio_of("", .German) == "de"
+    assert audio_of("de", .English) == "de"
+    assert audio_of("GER", .English) == "de"
+    assert audio_of("fr", .German) == "fr"
+}
+
+test "with english preferred, english audio gets only forced english subtitles" {
+    let pick = follow(film(true), .Unknown, 2u64, "en")
+    assert pick.speech == .Preferred
+    assert pick.audio == 1u64
+    assert pick.subtitle == .Some(1u64)
+}
+
+test "with english preferred, other audio gets full english subtitles" {
+    let tracks: Vec<Track> = Vec.new()
+    tracks.push(sound(1u64, "ger", true))
+    tracks.push(writing(1u64, "eng", true))
+    tracks.push(writing(2u64, "eng", false))
+    tracks.push(writing(3u64, "ger", true))
+    let pick = follow(tracks, .Unknown, 0u64, "en")
+    assert pick.speech == .Other
+    assert pick.audio == 0u64
+    assert pick.subtitle == .Some(2u64)
+}
+
+test "with english preferred, a change of audio switches the subtitles" {
+    let away = follow(film(true), .Preferred, 1u64, "en")
+    assert away.speech == .Other
+    assert away.subtitle == .Some(2u64)
+    let back = follow(film(false), .Other, 1u64, "en")
+    assert back.speech == .Preferred
+    assert back.subtitle == .Some(1u64)
+}
+
+test "another preferred language falls back to english subtitles" {
+    let tracks: Vec<Track> = Vec.new()
+    tracks.push(sound(1u64, "eng", true))
+    tracks.push(sound(2u64, "fre", false))
+    tracks.push(writing(1u64, "eng", false))
+    tracks.push(writing(2u64, "fre", true))
+    let found = follow(tracks, .Unknown, 0u64, "fr")
+    assert found.audio == 2u64
+    assert found.subtitle == .Some(2u64)
+    assert follow(tracks, .Preferred, 0u64, "fr").subtitle == .Some(1u64)
+}

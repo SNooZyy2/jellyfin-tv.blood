@@ -1,0 +1,320 @@
+namespace hemogoblin
+
+const MENU_ENTRIES: u64 = 3u64
+const ROW_RESUME: u64 = 0u64
+const ROW_NEXT: u64 = 1u64
+const ROW_BECAUSE: u64 = 2u64
+const ROW_RATED: u64 = 3u64
+const ROW_THEME: u64 = 4u64
+const ROW_MOVIES: u64 = 5u64
+const ROW_SHOWS: u64 = 6u64
+
+struct Row {
+    title: str
+    wide: bool
+    loaded: bool = false
+    cards: Vec<Card> = Vec.new()
+    column: u64 = 0u64
+    asked: u64 = 0u64
+    stale: u64 = 0u64
+}
+
+struct Home {
+    rows: Vec<Row> = Vec.new()
+    focus: u64 = 0u64
+    chosen: bool = false
+    on_menu: bool = false
+    menu: u64 = 0u64
+    upcoming: Vec<Card> = Vec.new()
+    hidden: Vec<str> = Vec.new()
+    started: Vec<str> = Vec.new()
+    shifted: u64 = 0u64
+}
+
+fn new_home() -> Home {
+    let h = Home {}
+    h.rows.push(Row { title: "", wide: true })
+    h.rows.push(Row { title: "", wide: true })
+    h.rows.push(Row { title: "", wide: false })
+    h.rows.push(Row { title: "", wide: false })
+    h.rows.push(Row { title: "", wide: false })
+    h.rows.push(Row { title: "", wide: false })
+    h.rows.push(Row { title: "", wide: false })
+    title_rows(mut h, Lang.English)
+    h
+}
+
+fn title_rows(mut h: Home, lang: Lang) {
+    h.rows[ROW_RESUME].title = resume_row_title(lang)
+    h.rows[ROW_NEXT].title = next_row_title(lang)
+    h.rows[ROW_RATED].title = rated_row_title(lang)
+    h.rows[ROW_MOVIES].title = new_movies_row_title(lang)
+    h.rows[ROW_SHOWS].title = new_shows_row_title(lang)
+}
+
+fn fill_row(mut h: Home, index: u64, move cards: Vec<Card>) {
+    let count = cards.len()
+    let focus = h.focus
+    let appeared = (h.rows[index].cards.len() == 0u64) != (count == 0u64)
+    h.rows[index].cards = move cards
+    h.rows[index].loaded = true
+    if h.rows[index].column >= count {
+        h.rows[index].column = if count == 0u64 { 0u64 } else { count - 1u64 }
+    }
+    if !h.chosen || h.rows[h.focus].cards.len() == 0u64 {
+        h.focus = first_row(h)
+    }
+    if appeared && index < focus && h.focus == focus { h.shifted += 1u64 }
+}
+
+fn load_row(mut h: Home, index: u64, move cards: Vec<Card>) {
+    if index == ROW_NEXT {
+        h.upcoming = move cards
+        fill_next(mut h)
+        return
+    }
+    if index == ROW_RESUME {
+        let i = 0u64
+        while i < cards.len() {
+            forget(mut h.hidden, cards[i].id)
+            i += 1u64
+        }
+    }
+    fill_row(mut h, index, move cards)
+    if index == ROW_RESUME && h.rows[ROW_NEXT].loaded { fill_next(mut h) }
+}
+
+fn expect_row(mut h: Home, index: u64) {
+    h.rows[index].asked += 1u64
+}
+
+fn row_current(mut h: Home, index: u64) -> bool {
+    if h.rows[index].asked > 0u64 { h.rows[index].asked -= 1u64 }
+    if h.rows[index].stale == 0u64 { return true }
+    h.rows[index].stale -= 1u64
+    false
+}
+
+fn outdate_rows(mut h: Home) {
+    h.rows[ROW_RESUME].stale = h.rows[ROW_RESUME].asked
+    h.rows[ROW_NEXT].stale = h.rows[ROW_NEXT].asked
+}
+
+fn fill_next(mut h: Home) {
+    let kept: Vec<Card> = Vec.new()
+    let i = 0u64
+    while i < h.upcoming.len() {
+        let card = h.upcoming[i].clone()
+        let first = card.season_number == 1u32 && card.number == 1u32
+        if !first && !continuing(h, card.series) && !holds(h.hidden, card.id) { kept.push(move card) }
+        i += 1u64
+    }
+    fill_row(mut h, ROW_NEXT, move kept)
+}
+
+fn continuing(h: Home, series: str) -> bool {
+    let i = 0u64
+    while i < h.rows[ROW_RESUME].cards.len() {
+        if h.rows[ROW_RESUME].cards[i].series == series { return true }
+        i += 1u64
+    }
+    false
+}
+
+fn first_row(h: Home) -> u64 {
+    let i = 0u64
+    while i < h.rows.len() {
+        if h.rows[i].cards.len() > 0u64 { return i }
+        i += 1u64
+    }
+    0u64
+}
+
+fn drop_card(mut h: Home, row: u64, id: str) {
+    let kept: Vec<Card> = Vec.new()
+    let i = 0u64
+    while i < h.rows[row].cards.len() {
+        if h.rows[row].cards[i].id != id { kept.push(h.rows[row].cards[i].clone()) }
+        i += 1u64
+    }
+    let count = kept.len()
+    h.rows[row].cards = move kept
+    if h.rows[row].column >= count {
+        h.rows[row].column = if count == 0u64 { 0u64 } else { count - 1u64 }
+    }
+    h.chosen = true
+    if count == 0u64 && row < h.focus { h.shifted += 1u64 }
+    if h.focus == row && h.rows[row].cards.len() == 0u64 { leave_row(mut h) }
+}
+
+fn leave_row(mut h: Home) {
+    let below = h.focus + 1u64
+    while below < h.rows.len() {
+        if h.rows[below].cards.len() > 0u64 {
+            h.focus = below
+            return
+        }
+        below += 1u64
+    }
+    let above = h.focus
+    while above > 0u64 {
+        above -= 1u64
+        if h.rows[above].cards.len() > 0u64 {
+            h.focus = above
+            return
+        }
+    }
+    h.focus = 0u64
+    h.on_menu = true
+}
+
+fn step_row(mut h: Home, down: bool) {
+    h.chosen = true
+    if h.on_menu {
+        if down && h.rows[h.focus].cards.len() > 0u64 { h.on_menu = false }
+        return
+    }
+    let i = h.focus
+    loop {
+        if down {
+            if i + 1u64 >= h.rows.len() { break }
+            i += 1u64
+        } else {
+            if i == 0u64 {
+                h.on_menu = true
+                break
+            }
+            i -= 1u64
+        }
+        if h.rows[i].cards.len() > 0u64 {
+            h.focus = i
+            break
+        }
+    }
+}
+
+fn step_column(mut h: Home, right: bool) {
+    h.chosen = true
+    if h.on_menu {
+        if right && h.menu + 1u64 < MENU_ENTRIES { h.menu += 1u64 }
+        if !right && h.menu > 0u64 { h.menu -= 1u64 }
+        return
+    }
+    let focus = h.focus
+    if right {
+        if h.rows[focus].column + 1u64 < h.rows[focus].cards.len() { h.rows[focus].column += 1u64 }
+    } else if h.rows[focus].column > 0u64 {
+        h.rows[focus].column -= 1u64
+    }
+}
+
+fn selected(h: Home) -> Option<Card> {
+    if h.focus >= h.rows.len() { return .None }
+    let column = h.rows[h.focus].column
+    if column >= h.rows[h.focus].cards.len() { return .None }
+    .Some(h.rows[h.focus].cards[column].clone())
+}
+
+fn card_width(wide: bool) -> f32 {
+    if wide { WIDE_WIDTH } else { POSTER_WIDTH }
+}
+
+fn card_height(wide: bool) -> f32 {
+    if wide { WIDE_HEIGHT } else { POSTER_HEIGHT }
+}
+
+fn row_height(wide: bool) -> f32 {
+    ROW_TITLE_HEIGHT + card_height(wide) + (if wide { LABEL_HEIGHT } else { 0.0 }) + ROW_GAP
+}
+
+fn row_shift(count: u64, column: u64, wide: bool) -> f32 {
+    let pitch = card_width(wide) + CARD_GAP
+    let total = count.to_f32() * pitch - CARD_GAP
+    let most = if total > ROW_SPAN { total - ROW_SPAN } else { 0.0 }
+    let wanted = column.to_f32() * pitch
+    if wanted < most { wanted } else { most }
+}
+
+fn enlarged(value: f32) -> u32 {
+    (value * (1.0 + ZOOM) + 0.5).to_u32()
+}
+
+fn picture_key(picture: Picture, width: u32, height: u32) -> str {
+    "${picture.item}/${picture.kind}/${width}x${height}/${picture.tag}"
+}
+
+fn want_of(picture: Picture, width: u32, height: u32) -> Want {
+    Want { key: picture_key(picture, width, height), picture: picture.clone(), width, height }
+}
+
+fn want_backdrop(mut wants: Vec<Want>, picture: Picture) {
+    if picture.item != "" {
+        wants.push(want_of(picture, BACKDROP_WIDTH.to_u32(), BACKDROP_HEIGHT.to_u32()))
+    }
+}
+
+fn want_card(mut wants: Vec<Want>, card: Card, wide: bool) {
+    let picture = if wide { card.wide.clone() } else { card.poster.clone() }
+    if picture.item != "" {
+        wants.push(want_of(picture, enlarged(card_width(wide)), enlarged(card_height(wide))))
+    }
+}
+
+fn want_strip(mut wants: Vec<Want>, cards: Vec<Card>, column: u64, wide: bool) {
+    let shift = row_shift(cards.len(), column, wide)
+    let first = (shift / (card_width(wide) + CARD_GAP)).to_u64()
+    let i = first
+    while i < cards.len() && i < first + 8u64 {
+        want_card(mut wants, cards[i], wide)
+        i += 1u64
+    }
+}
+
+fn wanted(h: Home) -> Vec<Want> {
+    let wants: Vec<Want> = Vec.new()
+    match selected(h) {
+        .Some(card) => want_backdrop(mut wants, card.backdrop.clone())
+        .None => {}
+    }
+    let index = h.focus
+    let rows_left = 2u64
+    while index < h.rows.len() && rows_left > 0u64 {
+        if h.rows[index].cards.len() > 0u64 {
+            rows_left -= 1u64
+            want_strip(mut wants, h.rows[index].cards, h.rows[index].column, h.rows[index].wide)
+        }
+        index += 1u64
+    }
+    wants
+}
+
+fn wanted_grid(g: Grid) -> Vec<Want> {
+    let wants: Vec<Want> = Vec.new()
+    let row = g.cursor / GRID_COLUMNS
+    let first = if row > 0u64 { (row - 1u64) * GRID_COLUMNS } else { 0u64 }
+    let start = row * GRID_COLUMNS
+    let i = start
+    while i < g.cards.len() && i < start + 3u64 * GRID_COLUMNS {
+        want_card(mut wants, g.cards[i], false)
+        i += 1u64
+    }
+    let j = first
+    while j < start && j < g.cards.len() {
+        want_card(mut wants, g.cards[j], false)
+        j += 1u64
+    }
+    wants
+}
+
+fn wanted_title(t: Title) -> Vec<Want> {
+    let wants: Vec<Want> = Vec.new()
+    want_backdrop(mut wants, t.card.backdrop.clone())
+    wants
+}
+
+fn wanted_show(show: Show) -> Vec<Want> {
+    let wants: Vec<Want> = Vec.new()
+    want_backdrop(mut wants, show.card.backdrop.clone())
+    want_strip(mut wants, season_episodes(show), episode_column(show), true)
+    wants
+}

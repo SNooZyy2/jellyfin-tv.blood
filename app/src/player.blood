@@ -1,0 +1,424 @@
+namespace hemogoblin
+
+@derive(Copy, Eq) enum Phase { Preparing, Launching, Running, Closing }
+@derive(Copy, Eq) enum Report { Started, Progress, Stopped }
+
+const TICKS_PER_SECOND: f64 = 10000000.0
+const SUBTITLES_ABOVE_OVERLAY: str = "78"
+const SUBTITLES_ABOVE_MENU: str = "28"
+const END_SLACK: f64 = 10.0
+const SKIP_FORWARD: f64 = 30.0
+
+struct Playback {
+    card: Card
+    from: u64 = 0u64
+    phase: Phase = Phase.Preparing
+    url: str = ""
+    source: str = ""
+    session: str = ""
+    position: f64 = 0.0
+    duration: f64 = 0.0
+    paused: bool = false
+    started: bool = false
+    ended: bool = false
+    counted: bool = false
+    cut: bool = false
+    skipped: bool = false
+    overlay: u64 = 0u64
+    shows: u64 = 0u64
+    painted: str = ""
+    streams: Vec<Stream> = Vec.new()
+    default_audio: u64 = 0u64
+    tracks: Vec<Track> = Vec.new()
+    speech: Speech = Speech.Unknown
+    awaited: u64 = 0u64
+    transcoding: bool = false
+    level: u64 = 0u64
+    default_index: u64 = 0u64
+    sound: u64 = 0u64
+    burned: u64 = 0u64
+    asked_audio: u64 = 0u64
+    asked_burn: u64 = 0u64
+    switching: bool = false
+    restoring: bool = false
+    restore: Choice = Choice {}
+    menu: bool = false
+    column: u64 = 0u64
+    row: u64 = 0u64
+}
+
+@derive(std.Json) struct Command { command: Vec<str> }
+@derive(std.Json) struct Heard { event: Option<str>, name: Option<str>, reason: Option<str>, args: Option<Vec<str>> }
+@derive(std.Json) struct Amount { data: Option<f64> }
+@derive(std.Json) struct Flag { data: Option<bool> }
+
+fn command(parts: [str]) -> str {
+    let words: Vec<str> = Vec.new()
+    let i = 0u64
+    while i < parts.len() {
+        words.push(parts[i].clone())
+        i += 1u64
+    }
+    std.json.encode(Command { command: move words })
+}
+
+fn opening(header: str, url: str, from: u64) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    out.push(command(["change-list", "http-header-fields", "append", "Authorization: ${header}"]))
+    out.push("{\"command\":[\"observe_property\",1,\"time-pos\"]}")
+    out.push("{\"command\":[\"observe_property\",2,\"pause\"]}")
+    out.push("{\"command\":[\"observe_property\",3,\"duration\"]}")
+    out.push(load(url, from))
+    out
+}
+
+fn load(url: str, from: u64) -> str {
+    command(["loadfile", url.clone(), "replace", "-1", "start=${from / 10000000u64},sid=no"])
+}
+
+fn start_playback(mut s: State, move card: Card, from: u64) {
+    let item = card.id.clone()
+    s.notice = ""
+    s.playing = true
+    s.play = Playback { card: move card, from }
+    s.player_out = Vec.new()
+    s.outbox.push(.PlaybackInfo { token: s.token.clone(), item: move item, quality: s.quality, source: "", audio: 0u64, burned: 0u64 })
+}
+
+fn stop_playback(mut s: State) {
+    match s.play.phase {
+        .Preparing => s.playing = false
+        .Running => {
+            s.player_out.push(command(["quit"]))
+            s.play.phase = .Closing
+        }
+        _ => s.play.phase = .Closing
+    }
+}
+
+fn report(mut s: State, kind: Report) {
+    if !s.play.started { return }
+    if kind == .Stopped { drop_unsent(mut s, s.play.card.id.clone()) }
+    s.outbox.push(.Playstate {
+        token: s.token.clone(),
+        kind,
+        item: s.play.card.id.clone(),
+        source: s.play.source.clone(),
+        session: s.play.session.clone(),
+        position: (s.play.position * TICKS_PER_SECOND).to_u64(),
+        paused: s.play.paused,
+        transcoding: s.play.transcoding,
+    })
+}
+
+fn show_overlay(mut s: State) {
+    s.play.shows += 1u64
+    s.play.overlay = s.play.shows
+}
+
+fn hide_overlay(mut s: State) {
+    s.play.overlay = 0u64
+    paint_overlay(mut s)
+}
+
+fn paint_overlay(mut s: State) {
+    if !s.playing || s.play.phase != .Running { return }
+    let timed = s.play.started && !s.play.menu && (s.play.overlay != 0u64 || s.play.paused)
+    let data = if s.play.started && s.play.menu { menu_overlay(s.lang, s.play, s.quality) } else if timed { overlay(s.play) } else { "" }
+    if data == s.play.painted { return }
+    let format = if data == "" { "none" } else { "ass-events" }
+    s.player_out.push(command(["osd-overlay", "1", format, data.clone(), "1920", "1080"]))
+    s.player_out.push(command(["set", "sub-pos", if s.play.menu { SUBTITLES_ABOVE_MENU } else if timed { SUBTITLES_ABOVE_OVERLAY } else { "100" }]))
+    s.play.painted = move data
+}
+
+fn pressed(mut s: State, name: str) {
+    if name == "stop" || (name == "close" && !s.play.menu) {
+        stop_playback(mut s)
+        return
+    }
+    if name == "toggle" { s.player_out.push(command(["cycle", "pause"])) }
+    if s.play.menu {
+        if name == "close" { s.play.menu = false } else { steer_menu(mut s, name) }
+        return
+    }
+    if name == "down" && s.play.started {
+        open_menu(mut s)
+        return
+    }
+    if name == "ok" { s.player_out.push(command(["cycle", "pause"])) }
+    if name == "left" { s.player_out.push(command(["seek", "-10", "relative+exact"])) }
+    if name == "right" {
+        if s.play.duration > 0.0 && s.play.position + SKIP_FORWARD >= s.play.duration { s.play.skipped = true }
+        s.player_out.push(command(["seek", "${SKIP_FORWARD.to_u64()}", "relative+exact"]))
+    }
+    show_overlay(mut s)
+}
+
+fn loaded(mut s: State) {
+    let i = 0u64
+    while i < s.play.streams.len() {
+        let stream = s.play.streams[i].clone()
+        if stream.Type == "Subtitle" && stream.DeliveryMethod == .Some("External") && stream.DeliveryUrl.is_some() && (s.play.transcoding || stream.IsExternal == .Some(true)) {
+            s.player_out.push(command(["sub-add", text_of(stream.DeliveryUrl.clone()), "auto", text_of(stream.Title.clone()), text_of(stream.Language.clone())]))
+        }
+        i += 1u64
+    }
+    s.player_out.push("{\"command\":[\"observe_property\",4,\"track-list\"]}")
+}
+
+fn count_start(mut s: State) {
+    if s.play.counted { return }
+    s.play.counted = true
+    s.begun.push(s.origin.clone())
+    forget_started(mut s.home, s.play.card.clone())
+}
+
+fn tracks_of(list: std.json.Value, streams: Vec<Stream>) -> Vec<Track> {
+    let out: Vec<Track> = Vec.new()
+    let i = 0u64
+    while i < list.len() {
+        match list.at_view(i) {
+            .Some(entry) => {
+                let kind = word(entry, "type")
+                if kind == "audio" || kind == "sub" {
+                    let track = Track {
+                        audio: kind == "audio",
+                        id: number(entry, "id"),
+                        language: word(entry, "lang"),
+                        title: word(entry, "title"),
+                        codec: word(entry, "codec"),
+                        channels: number(entry, "demux-channel-count"),
+                        forced: flag(entry, "forced"),
+                        impaired: flag(entry, "hearing-impaired"),
+                        described: flag(entry, "visual-impaired"),
+                        selected: flag(entry, "selected"),
+                        source: word(entry, "external-filename"),
+                    }
+                    describe(mut track, streams)
+                    out.push(move track)
+                }
+            }
+            .None => {}
+        }
+        i += 1u64
+    }
+    out
+}
+
+fn describe(mut track: Track, streams: Vec<Stream>) {
+    if track.source == "" { return }
+    let i = 0u64
+    while i < streams.len() {
+        if text_of(streams[i].DeliveryUrl.clone()) == track.source {
+            track.title = text_of(streams[i].Title.clone())
+            if streams[i].IsForced == .Some(true) { track.forced = true }
+            if streams[i].IsHearingImpaired == .Some(true) { track.impaired = true }
+        }
+        i += 1u64
+    }
+}
+
+fn word(entry: std.json.Value, key: str) -> str {
+    match entry.get_view(key) {
+        .Some(value) => value.as_str() ?? ""
+        .None => ""
+    }
+}
+
+fn number(entry: std.json.Value, key: str) -> u64 {
+    match entry.get_view(key) {
+        .Some(value) => value.as_u64() ?? 0u64
+        .None => 0u64
+    }
+}
+
+fn flag(entry: std.json.Value, key: str) -> bool {
+    match entry.get_view(key) {
+        .Some(value) => value.as_bool() ?? false
+        .None => false
+    }
+}
+
+fn apply_language_rule(mut s: State) {
+    if s.play.switching { return }
+    if s.play.restoring {
+        restore_choice(mut s)
+        if s.play.switching { return }
+    }
+    let tracks = offered(s.play)
+    if s.play.awaited != 0u64 && running_audio(tracks) != s.play.awaited { return }
+    s.play.awaited = 0u64
+    let pick = follow(tracks, s.play.speech, if s.play.transcoding { s.play.default_index } else { s.play.default_audio }, s.audio)
+    s.play.speech = pick.speech
+    if pick.audio != 0u64 && !s.play.transcoding { s.play.awaited = pick.audio }
+    select_tracks(mut s, pick.audio, pick.subtitle)
+}
+
+fn heard(mut s: State, text: str) {
+    if !s.playing { return }
+    try {
+        let message = std.json.decode<Heard>(text)?
+        let event = text_of(message.event.clone())
+        if event == "client-message" {
+            match message.args {
+                .Some(args) => if args.len() == 2u64 && args[0u64] == "hemogoblin" { pressed(mut s, args[1u64].clone()) }
+                .None => {}
+            }
+        } else if event == "property-change" {
+            let name = text_of(message.name.clone())
+            if name == "track-list" {
+                match std.json.Value.parse(text)?.get_view("data") {
+                    .Some(list) => {
+                        s.play.tracks = tracks_of(list.clone(), s.play.streams)
+                        apply_language_rule(mut s)
+                    }
+                    .None => {}
+                }
+            } else if name == "pause" {
+                match std.json.decode<Flag>(text)?.data {
+                    .Some(paused) => if paused != s.play.paused {
+                        s.play.paused = paused
+                        show_overlay(mut s)
+                        report(mut s, .Progress)
+                    }
+                    .None => {}
+                }
+            } else {
+                match std.json.decode<Amount>(text)?.data {
+                    .Some(value) => {
+                        if name == "duration" { s.play.duration = value }
+                        if name == "time-pos" && value >= 0.0 { s.play.position = value }
+                    }
+                    .None => {}
+                }
+            }
+        } else if event == "file-loaded" {
+            s.play.started = true
+            unhide(mut s, s.play.card.id.clone())
+            count_start(mut s)
+            s.play.cut = false
+            s.play.skipped = false
+            s.play.position = s.play.from.to_f64() / TICKS_PER_SECOND
+            report(mut s, .Started)
+            loaded(mut s)
+        } else if event == "seek" {
+            if !s.play.menu { show_overlay(mut s) }
+        } else if event == "playback-restart" {
+            s.play.skipped = false
+            report(mut s, .Progress)
+        } else if event == "end-file" {
+            let reason = text_of(message.reason.clone())
+            if reason == "eof" || reason == "error" {
+                let close = s.play.duration > 0.0 && (s.play.skipped || s.play.position >= s.play.duration - END_SLACK)
+                s.play.ended = reason == "eof" && close
+                s.play.cut = !s.play.ended
+            }
+        }
+    } catch {
+        std.json.Bad { .. } => {}
+    }
+    paint_overlay(mut s)
+}
+
+fn finish_playback(mut s: State) {
+    if !s.playing { return }
+    if s.play.started {
+        if s.play.ended { s.play.position = s.play.duration }
+        report(mut s, .Stopped)
+        if s.play.cut { s.notice = playback_interrupted(s.lang) }
+    } else if s.play.phase != .Closing && !s.play.switching {
+        s.notice = start_failed(s.lang)
+    }
+    s.playing = false
+    s.player_out = Vec.new()
+    mark_grid(mut s)
+    mark_title(mut s)
+    if s.play.ended && s.play.card.kind == "Episode" { advance(mut s, s.play.card.clone()) }
+    reload(mut s)
+}
+
+fn mark_grid(mut s: State) {
+    if !s.play.started { return }
+    let i = 0u64
+    while i < s.grid.cards.len() {
+        if s.grid.cards[i].id == s.play.card.id {
+            let card = s.grid.cards[i].clone()
+            mark(mut card, s.play)
+            s.grid.cards[i] = move card
+        }
+        i += 1u64
+    }
+}
+
+fn mark_title(mut s: State) {
+    if !s.play.started || s.title.card.id != s.play.card.id { return }
+    let card = s.title.card.clone()
+    mark(mut card, s.play)
+    s.title.card = move card
+    s.title.button = 0u64
+}
+
+fn mark(mut card: Card, play: Playback) {
+    card.played = play.ended
+    card.position = if play.ended { 0u64 } else { (play.position * TICKS_PER_SECOND).to_u64() }
+    card.progress = if play.ended || play.duration <= 0.0 { 0.0 } else { (play.position / play.duration).to_f32() }
+}
+
+fn advance(mut s: State, move finished: Card) {
+    match top_page(s) {
+        .Some(page) => if page == .Title {
+            let _ = back(mut s)
+        }
+        .None => {}
+    }
+    let series = finished.series.clone()
+    let shown = match top_page(s) {
+        .Some(page) => page == .Series && s.show.card.id == series
+        .None => false
+    }
+    if !shown {
+        let id = finished.id.clone()
+        open_show(mut s, series, move finished)
+        s.show.wanted = move id
+    } else {
+        s.show.wanted = finished.id.clone()
+    }
+    s.show.after = true
+}
+
+fn overlay(play: Playback) -> str {
+    let out = ""
+    let i = 0u64
+    while i < 24u64 {
+        let top = 720u64 + i * 15u64
+        let clear = 255u64 - (i + 1u64) * 9u64
+        out.push("{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H0E1012&\\1a&H${hex_digits(clear)}&\\p1}m 0 ${top} l 1920 ${top} l 1920 ${top + 15u64} l 0 ${top + 15u64}{\\p0}\n")
+        i += 1u64
+    }
+    let font = "\\bord0\\shad0\\fnInter\\1c&HE6EDF2&"
+    let text = "\\an1${font}"
+    out.push("{${text}\\pos(96,946)\\fs56\\b600}${plain(play.card.title)}\n")
+    if play.card.kind == "Episode" {
+        out.push("{${text}\\pos(96,884)\\fs32}${plain(play.card.detail)}\n")
+    }
+    let width = if play.duration > 0.0 { (play.position / play.duration * 1728.0).to_u64() } else { 0u64 }
+    let width = if width > 1728u64 { 1728u64 } else { width }
+    out.push("{\\an7\\pos(0,0)\\bord0\\shad0\\1c&HE6EDF2&\\1a&HB0&\\p1}m 96 976 l 1824 976 l 1824 984 l 96 984{\\p0}\n")
+    out.push("{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H3DA3E8&\\p1}m 96 976 l ${96u64 + width} 976 l ${96u64 + width} 984 l 96 984{\\p0}\n")
+    out.push("{${text}\\pos(96,1036)\\fs32}${clock((play.position * TICKS_PER_SECOND).to_u64())}\n")
+    out.push("{\\an3${font}\\pos(1824,1036)\\fs32}${clock((play.duration * TICKS_PER_SECOND).to_u64())}")
+    out
+}
+
+fn hex_digits(value: u64) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = ""
+    out.push_byte(digits.byte(value / 16u64))
+    out.push_byte(digits.byte(value % 16u64))
+    out
+}
+
+fn plain(text: str) -> str {
+    text.replace("{", "(").replace("}", ")").replace("\\", "/").replace("\n", " ")
+}

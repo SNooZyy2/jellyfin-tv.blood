@@ -1,0 +1,25 @@
+namespace hemogoblin
+
+fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let start = 0u64
+    let i = 0u64
+    while i <= text.len() {
+        if i == text.len() || text.byte(i) == 32u8 || text.byte(i) == 10u8 || text.byte(i) == 13u8 {
+            if i > start { out.push(piece(text, start, i - start)) }
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    out
+}
+
+fn prefix(text: str, length: u64) -> str {
+    piece(text, 0u64, std.text.floor_char_boundary(text, length))
+}
+
+fn piece(text: str, from: u64, count: u64) -> str {
+    let builder = std.text.Builder.new()
+    builder.push_str_range(text, from, count)
+    builder.finish()
+}

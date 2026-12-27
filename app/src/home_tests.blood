@@ -1,0 +1,115 @@
+namespace hemogoblin
+
+fn sample(count: u64) -> Vec<Card> {
+    let cards: Vec<Card> = Vec.new()
+    let i = 0u64
+    while i < count {
+        cards.push(Card { id: "$i", title: "Title $i" })
+        i += 1u64
+    }
+    cards
+}
+
+test "empty rows are skipped and each row keeps its place" {
+    let h = new_home()
+    fill_row(mut h, ROW_RESUME, sample(3u64))
+    fill_row(mut h, ROW_NEXT, sample(0u64))
+    fill_row(mut h, ROW_MOVIES, sample(2u64))
+    assert h.focus == ROW_RESUME
+    step_column(mut h, true)
+    step_column(mut h, true)
+    step_column(mut h, true)
+    assert h.rows[ROW_RESUME].column == 2u64
+    step_row(mut h, true)
+    assert h.focus == ROW_MOVIES
+    step_row(mut h, true)
+    assert h.focus == ROW_MOVIES
+    step_row(mut h, false)
+    assert h.focus == ROW_RESUME
+    assert h.rows[ROW_RESUME].column == 2u64
+}
+
+test "the focus starts in the topmost row, whichever arrives first" {
+    let h = new_home()
+    fill_row(mut h, ROW_MOVIES, sample(2u64))
+    assert h.focus == ROW_MOVIES
+    fill_row(mut h, ROW_RESUME, sample(1u64))
+    assert h.focus == ROW_RESUME
+}
+
+fn episode(series: str, season: u32, number: u32) -> Card {
+    Card { id: "${series}-${season}-${number}", title: series.clone(), kind: "Episode", series: series.clone(), season_number: season, number }
+}
+
+fn one(move card: Card) -> Vec<Card> {
+    let cards: Vec<Card> = Vec.new()
+    cards.push(move card)
+    cards
+}
+
+fn upcoming() -> Vec<Card> {
+    let cards = one(episode("a", 1u32, 3u32))
+    cards.push(episode("b", 2u32, 1u32))
+    cards
+}
+
+test "a series in continue watching is not listed as next, whichever row arrives first" {
+    let early = new_home()
+    load_row(mut early, ROW_RESUME, one(episode("a", 1u32, 2u32)))
+    load_row(mut early, ROW_NEXT, upcoming())
+    assert early.rows[ROW_NEXT].cards.len() == 1u64
+    assert early.rows[ROW_NEXT].cards[0u64].series == "b"
+
+    let late = new_home()
+    load_row(mut late, ROW_NEXT, upcoming())
+    load_row(mut late, ROW_RESUME, one(episode("a", 1u32, 2u32)))
+    assert late.rows[ROW_NEXT].cards.len() == 1u64
+    assert late.rows[ROW_NEXT].cards[0u64].series == "b"
+
+    load_row(mut late, ROW_RESUME, Vec.new())
+    assert late.rows[ROW_NEXT].cards.len() == 2u64
+}
+
+test "a series without a seen episode is not listed as next" {
+    let h = new_home()
+    load_row(mut h, ROW_NEXT, one(episode("a", 1u32, 1u32)))
+    assert h.rows[ROW_NEXT].cards.len() == 0u64
+    assert h.rows[ROW_NEXT].loaded
+}
+
+test "the rows of new additions say so" {
+    let h = new_home()
+    assert h.rows[ROW_MOVIES].title == "Recently added movies"
+    assert h.rows[ROW_SHOWS].title == "Recently added shows"
+}
+
+test "a row shifts no further than its last card" {
+    assert row_shift(3u64, 2u64, true) == 0.0
+    assert row_shift(20u64, 1u64, false) == 252.0
+    assert row_shift(8u64, 7u64, false) == 8.0 * 252.0 - 32.0 - 1728.0
+}
+
+test "text is cut at characters, not at bytes" {
+    let parts = words("Über  den\nDächern ")
+    assert parts.len() == 3u64
+    assert parts[0u64] == "Über"
+    assert parts[2u64] == "Dächern"
+    assert prefix("Über", 1u64) == ""
+    assert prefix("Über", 3u64) == "Üb"
+}
+
+test "the picture cache evicts the least recently used" {
+    let c = Cache { limit: 2u64 }
+    let image = Shown { id: ui.ImageId.none(), width: 1u32, height: 1u32 }
+    assert keep(mut c, "a", image).is_none()
+    assert keep(mut c, "b", image).is_none()
+    assert touch(mut c, "a")
+    assert keep(mut c, "c", image).is_some()
+    assert find(c, "a").is_some()
+    assert find(c, "b").is_none()
+}
+
+test "facts name the year and the runtime" {
+    assert facts(.English, 2001u32, .Some(2000000000u64)) == "2001  ·  3 min"
+    assert facts(.English, 0u32, .Some(61200000000u64)) == "1 h 42 min"
+}

@@ -1,0 +1,153 @@
+namespace hemogoblin
+
+fn searching() -> State {
+    let s = new_state("http://jellyfin", "t")
+    apply(mut s, .SignedIn { name: "n" })
+    s.home.on_menu = true
+    s.home.menu = 2u64
+    select(mut s)
+    s.outbox = Vec.new()
+    s
+}
+
+fn tap(mut s: State, key: u64) {
+    s.search.key = key
+    select(mut s)
+}
+
+fn asked(mut s: State) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let i = 0u64
+    while i < s.outbox.len() {
+        match s.outbox[i].clone() {
+            .Search { query: text, .. } => out.push(text)
+            _ => {}
+        }
+        i += 1u64
+    }
+    s.outbox = Vec.new()
+    out
+}
+
+test "the menu opens a fresh search on A" {
+    let s = searching()
+    assert top_page(s).is_some()
+    assert s.search.key == 0u64
+    assert !s.search.on_results
+}
+
+test "two characters are asked for, one is not, and delete and clear work" {
+    let s = searching()
+    tap(mut s, 28u64)
+    ask_search(mut s)
+    assert asked(mut s).len() == 0u64
+    tap(mut s, KEY_SPACE)
+    ask_search(mut s)
+    assert asked(mut s).len() == 0u64
+    tap(mut s, 0u64)
+    assert s.search.due
+    ask_search(mut s)
+    let sent = asked(mut s)
+    assert sent.len() == 1u64
+    assert sent[0u64] == "Ü A"
+    tap(mut s, KEY_DELETE)
+    assert entry_text(s.search) == "Ü "
+    tap(mut s, KEY_CLEAR)
+    assert entry_text(s.search) == ""
+}
+
+test "late answers for another text are dropped, short text empties the results" {
+    let s = searching()
+    tap(mut s, 0u64)
+    tap(mut s, 1u64)
+    apply(mut s, .Found { query: "XY", cards: one(Card { id: "x", title: "x" }) })
+    assert s.search.cards.len() == 0u64
+    apply(mut s, .Found { query: "AB", cards: one(Card { id: "a", title: "a" }) })
+    assert s.search.cards.len() == 1u64
+    tap(mut s, KEY_DELETE)
+    assert s.search.cards.len() == 0u64
+}
+
+test "right reaches the results only when there are some, left returns to the key" {
+    let s = searching()
+    s.search.key = 5u64
+    move_focus(mut s, .Right)
+    assert !s.search.on_results
+    tap(mut s, 0u64)
+    tap(mut s, 1u64)
+    apply(mut s, .Found { query: "AB", cards: one(Card { id: "a", title: "a" }) })
+    s.search.key = 11u64
+    move_focus(mut s, .Right)
+    assert s.search.on_results
+    move_focus(mut s, .Left)
+    assert !s.search.on_results
+    assert s.search.key == 11u64
+}
+
+test "going back leaves the search without deleting, back from a result keeps everything" {
+    let s = searching()
+    tap(mut s, 0u64)
+    tap(mut s, 1u64)
+    apply(mut s, .Found { query: "AB", cards: one(Card { id: "a", title: "a", kind: "Movie" }) })
+    s.search.on_results = true
+    select(mut s)
+    assert s.pages.len() == 2u64
+    assert !go_back(mut s)
+    assert s.search.on_results
+    assert entry_text(s.search) == "AB"
+    assert !go_back(mut s)
+    assert s.pages.len() == 0u64
+}
+
+test "down walks through the keys into the actions and back" {
+    let s = searching()
+    s.search.key = 34u64
+    move_focus(mut s, .Down)
+    assert s.search.key == 39u64
+    move_focus(mut s, .Down)
+    assert s.search.key == KEY_SPACE
+    move_focus(mut s, .Up)
+    assert s.search.key == 36u64
+}
+
+test "the search term is percent encoded" {
+    assert encoded("Müller & Co") == "M%C3%BCller%20%26%20Co"
+}
+
+test "old results cannot be entered while the next ones are on their way" {
+    let s = searching()
+    tap(mut s, 0u64)
+    tap(mut s, 1u64)
+    apply(mut s, .Found { query: "AB", cards: one(Card { id: "a", title: "a" }) })
+    tap(mut s, 2u64)
+    s.search.key = 5u64
+    move_focus(mut s, .Right)
+    assert !s.search.on_results
+    apply(mut s, .Found { query: "ABC", cards: one(Card { id: "c", title: "c" }) })
+    move_focus(mut s, .Right)
+    assert s.search.on_results
+}
+
+test "a search below the title page is asked again after offline" {
+    let s = searching()
+    tap(mut s, 0u64)
+    tap(mut s, 1u64)
+    let lost: Request = .Search { token: "t", query: "AB" }
+    apply(mut s, .Failed { asked: move lost, status: 0u16 })
+    open_title(mut s, Card { id: "a", title: "a" })
+    s.outbox = Vec.new()
+    retry(mut s)
+    assert asked(mut s).len() == 1u64
+}
+
+test "a failed search is remembered for its text only" {
+    let s = searching()
+    tap(mut s, 0u64)
+    tap(mut s, 1u64)
+    let lost: Request = .Search { token: "t", query: "AB" }
+    apply(mut s, .Failed { asked: move lost, status: 500u16 })
+    assert s.search.broken == "AB"
+    assert !s.offline
+    tap(mut s, 2u64)
+    assert s.search.broken == ""
+}

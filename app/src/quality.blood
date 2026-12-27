@@ -1,0 +1,227 @@
+namespace hemogoblin
+
+const ORIGINAL: u64 = 0u64
+
+struct Choice {
+    audio: u64 = 0u64
+    subtitle: u64 = 0u64
+}
+
+fn level_of(row: u64) -> u64 {
+    if row == 1u64 { return 1080u64 }
+    if row == 2u64 { return 720u64 }
+    if row == 3u64 { return 480u64 }
+    ORIGINAL
+}
+
+fn level_name(level: u64) -> str {
+    if level == ORIGINAL { original_quality() } else { "${level}p" }
+}
+
+fn kind_of(audio: bool) -> str {
+    if audio { "Audio" } else { "Subtitle" }
+}
+
+fn stream_at(streams: Vec<Stream>, id: u64) -> Option<Stream> {
+    let i = 0u64
+    while i < streams.len() {
+        if streams[i].Index + 1u64 == id { return .Some(streams[i].clone()) }
+        i += 1u64
+    }
+    .None
+}
+
+fn needs_burning(streams: Vec<Stream>, id: u64) -> bool {
+    match stream_at(streams, id) {
+        .Some(stream) => {
+            let codec = std.text.lower(text_of(stream.Codec.clone()))
+            codec.contains("pgs") || codec.contains("dvd") || codec.contains("dvb")
+        }
+        .None => false
+    }
+}
+
+fn index_id(play: Playback, audio: bool, id: u64) -> u64 {
+    if id == 0u64 || play.transcoding { return id }
+    let source = ""
+    let i = 0u64
+    while i < play.tracks.len() {
+        if play.tracks[i].audio == audio && play.tracks[i].id == id { source = play.tracks[i].source.clone() }
+        i += 1u64
+    }
+    let inside = 0u64
+    let j = 0u64
+    while j < play.streams.len() {
+        let stream = play.streams[j].clone()
+        if stream.Type == kind_of(audio) {
+            if source != "" && text_of(stream.DeliveryUrl.clone()) == source { return stream.Index + 1u64 }
+            if stream.IsExternal != .Some(true) {
+                inside += 1u64
+                if source == "" && inside == id { return stream.Index + 1u64 }
+            }
+        }
+        j += 1u64
+    }
+    0u64
+}
+
+fn player_id(play: Playback, audio: bool, id: u64) -> u64 {
+    let inside = 0u64
+    let i = 0u64
+    while i < play.streams.len() {
+        let stream = play.streams[i].clone()
+        if stream.Type == kind_of(audio) {
+            let embedded = !play.transcoding && stream.IsExternal != .Some(true)
+            if embedded { inside += 1u64 }
+            if stream.Index + 1u64 == id {
+                if embedded { return inside }
+                let address = text_of(stream.DeliveryUrl.clone())
+                if address == "" { return 0u64 }
+                let j = 0u64
+                while j < play.tracks.len() {
+                    if play.tracks[j].audio == audio && play.tracks[j].source == address { return play.tracks[j].id }
+                    j += 1u64
+                }
+                return 0u64
+            }
+        }
+        i += 1u64
+    }
+    0u64
+}
+
+fn offered(play: Playback) -> Vec<Track> {
+    let out: Vec<Track> = Vec.new()
+    if !play.transcoding {
+        let i = 0u64
+        while i < play.tracks.len() {
+            out.push(play.tracks[i].clone())
+            i += 1u64
+        }
+        return out
+    }
+    let shown = ""
+    let i = 0u64
+    while i < play.tracks.len() {
+        if !play.tracks[i].audio && play.tracks[i].selected { shown = play.tracks[i].source.clone() }
+        i += 1u64
+    }
+    let j = 0u64
+    while j < play.streams.len() {
+        let stream = play.streams[j].clone()
+        if stream.Type == "Audio" || stream.Type == "Subtitle" {
+            let audio = stream.Type == "Audio"
+            let id = stream.Index + 1u64
+            let address = text_of(stream.DeliveryUrl.clone())
+            let selected = if audio { id == play.sound } else { id == play.burned || (shown != "" && address == shown) }
+            out.push(Track {
+                audio,
+                id,
+                language: text_of(stream.Language.clone()),
+                title: text_of(stream.Title.clone()),
+                codec: std.text.lower(text_of(stream.Codec.clone())),
+                channels: stream.Channels ?? 0u64,
+                forced: stream.IsForced == .Some(true),
+                impaired: stream.IsHearingImpaired == .Some(true),
+                selected,
+            })
+        }
+        j += 1u64
+    }
+    out
+}
+
+fn chosen(tracks: Vec<Track>, audio: bool) -> u64 {
+    let i = 0u64
+    while i < tracks.len() {
+        if tracks[i].audio == audio && tracks[i].selected { return tracks[i].id }
+        i += 1u64
+    }
+    0u64
+}
+
+fn restart(mut s: State, choice: Choice) {
+    s.play.switching = true
+    s.play.awaited = 0u64
+    s.play.restoring = true
+    s.play.restore = Choice { audio: choice.audio, subtitle: choice.subtitle }
+    let burned = if needs_burning(s.play.streams, choice.subtitle) { choice.subtitle } else { 0u64 }
+    ask(mut s, choice.audio, burned)
+}
+
+fn ask(mut s: State, audio: u64, burned: u64) {
+    s.play.asked_audio = audio
+    s.play.asked_burn = burned
+    s.outbox.push(.PlaybackInfo { token: s.token.clone(), item: s.play.card.id.clone(), quality: s.quality, source: s.play.source.clone(), audio, burned })
+}
+
+fn set_quality(mut s: State, level: u64) {
+    if level == s.quality { return }
+    let tracks = offered(s.play)
+    let choice = Choice { audio: index_id(s.play, true, chosen(tracks, true)), subtitle: index_id(s.play, false, chosen(tracks, false)) }
+    s.quality = level
+    s.quality_changed = true
+    restart(mut s, choice)
+}
+
+fn keep_running_level(mut s: State) {
+    if !s.play.switching || s.quality == s.play.level { return }
+    s.quality = s.play.level
+    s.quality_changed = true
+}
+
+fn select_tracks(mut s: State, audio: u64, subtitle: Option<u64>) {
+    if !s.play.transcoding {
+        if audio != 0u64 { s.player_out.push(command(["set", "aid", "${audio}"])) }
+        match subtitle {
+            .Some(id) => show_subtitle(mut s, id)
+            .None => {}
+        }
+        return
+    }
+    let sound = if audio != 0u64 { audio } else { s.play.sound }
+    let words = match subtitle {
+        .Some(id) => id
+        .None => chosen(offered(s.play), false)
+    }
+    let burned = if needs_burning(s.play.streams, words) { words } else { 0u64 }
+    if sound != s.play.sound || burned != s.play.burned {
+        restart(mut s, Choice { audio: sound, subtitle: words })
+        return
+    }
+    match subtitle {
+        .Some(id) => show_subtitle(mut s, if burned != 0u64 || id == NO_SUBTITLE { NO_SUBTITLE } else { player_id(s.play, false, id) })
+        .None => {}
+    }
+}
+
+fn show_subtitle(mut s: State, id: u64) {
+    let value = if id == NO_SUBTITLE { "no" } else { "${id}" }
+    s.player_out.push(command(["set", "sid", value.clone()]))
+}
+
+fn restore_choice(mut s: State) {
+    s.play.restoring = false
+    let audio = s.play.restore.audio
+    let subtitle = s.play.restore.subtitle
+    if s.play.transcoding {
+        select_tracks(mut s, 0u64, .Some(subtitle))
+        return
+    }
+    let sound = player_id(s.play, true, audio)
+    if sound != 0u64 && sound != running_audio(s.play.tracks) {
+        s.play.awaited = sound
+        s.player_out.push(command(["set", "aid", "${sound}"]))
+    }
+    show_subtitle(mut s, if subtitle == 0u64 { NO_SUBTITLE } else { player_id(s.play, false, subtitle) })
+}
+
+fn switched(mut s: State) {
+    s.play.from = (s.play.position * TICKS_PER_SECOND).to_u64()
+    s.play.started = false
+    s.play.switching = false
+    s.play.tracks = Vec.new()
+    s.play.menu = false
+    s.player_out.push("{\"command\":[\"unobserve_property\",4]}")
+    s.player_out.push(load(s.play.url, s.play.from))
+}

@@ -1,0 +1,178 @@
+namespace hemogoblin
+
+const PICK_LEAST: u64 = 3u64
+const PICK_MOST: u64 = 20u64
+const CRITIC_LEAST: u32 = 80u32
+
+struct Category {
+    kind: str = ""
+    baseline: str = ""
+    cards: Vec<Card> = Vec.new()
+}
+
+struct Offer {
+    title: str
+    cards: Vec<Card>
+}
+
+fn theme_count() -> u64 {
+    16u64
+}
+
+fn theme_tag(index: u64) -> str {
+    let tags = ["neo-noir", "based on true story", "martial arts", "time travel", "dystopia", "coming of age", "gangster", "dark comedy", "spy", "space opera", "psychological thriller", "whodunit", "biography", "survival", "black and white", "robot"]
+    tags[index].clone()
+}
+
+fn theme_of(seed: u64) -> u64 {
+    seed / 65536u64 % theme_count()
+}
+
+fn headline(lang: Lang, kind: str, baseline: str) -> str {
+    if baseline == "" { return "" }
+    if kind == "SimilarToRecentlyPlayed" { return because_watched(lang, baseline) }
+    if kind == "SimilarToLikedItem" { return because_liked(lang, baseline) }
+    if kind == "HasDirectorFromRecentlyPlayed" || kind == "HasLikedDirector" { return more_from(lang, baseline) }
+    if kind == "HasActorFromRecentlyPlayed" || kind == "HasLikedActor" { return more_with(lang, baseline) }
+    ""
+}
+
+fn tidy(cards: Vec<Card>, taken: Vec<str>) -> Vec<Card> {
+    let kept: Vec<Card> = Vec.new()
+    let ids: Vec<str> = Vec.new()
+    let collections: Vec<str> = Vec.new()
+    let i = 0u64
+    while i < cards.len() && kept.len() < PICK_MOST {
+        let card = cards[i].clone()
+        i += 1u64
+        if card.played || card.started || holds(taken, card.id) || holds(ids, card.id) { continue }
+        if card.collection != "" && holds(collections, card.collection) { continue }
+        ids.push(card.id.clone())
+        collections.push(card.collection.clone())
+        kept.push(move card)
+    }
+    if kept.len() < PICK_LEAST { return Vec.new() }
+    kept
+}
+
+fn acclaimed(cards: Vec<Card>) -> Vec<Card> {
+    let kept: Vec<Card> = Vec.new()
+    let i = 0u64
+    while i < cards.len() {
+        let poor = match cards[i].critic {
+            .Some(value) => cards[i].kind == "Movie" && value < CRITIC_LEAST
+            .None => false
+        }
+        if !poor { kept.push(cards[i].clone()) }
+        i += 1u64
+    }
+    kept
+}
+
+fn because(lang: Lang, categories: Vec<Category>, taken: Vec<str>, seed: u64) -> Option<Offer> {
+    let keys: Vec<str> = Vec.new()
+    let picks: Vec<Offer> = Vec.new()
+    let i = 0u64
+    while i < categories.len() {
+        let title = headline(lang, categories[i].kind, categories[i].baseline)
+        let cards = tidy(categories[i].cards, taken)
+        i += 1u64
+        if title == "" || cards.len() == 0u64 { continue }
+        let key = if cards[0u64].collection != "" { cards[0u64].collection.clone() } else { cards[0u64].id.clone() }
+        if holds(keys, key) { continue }
+        keys.push(move key)
+        picks.push(Offer { title: move title, cards: move cards })
+    }
+    if picks.len() == 0u64 { return .None }
+    .Some(picks.remove(seed % picks.len()) catch { std.NotFound { .. } => return .None })
+}
+
+fn suggestion_row(row: u64) -> bool {
+    row == ROW_BECAUSE || row == ROW_RATED || row == ROW_THEME
+}
+
+fn is_suggestion(request: Request) -> bool {
+    match request {
+        .Because { .. } => true
+        .Rated { .. } => true
+        .Themed { .. } => true
+        _ => false
+    }
+}
+
+fn taken_for(h: Home, row: u64) -> Vec<str> {
+    let taken: Vec<str> = h.started.clone()
+    let i = 0u64
+    while i < h.rows.len() {
+        if i == ROW_RESUME || (i != row && suggestion_row(i)) {
+            let j = 0u64
+            while j < h.rows[i].cards.len() {
+                taken.push(h.rows[i].cards[j].id.clone())
+                if i == ROW_RESUME { taken.push(h.rows[i].cards[j].series.clone()) }
+                j += 1u64
+            }
+        }
+        i += 1u64
+    }
+    taken
+}
+
+fn wait_for(mut h: Home, row: u64) -> bool {
+    if h.rows[row].loaded || h.rows[row].asked > 0u64 { return false }
+    expect_row(mut h, row)
+    true
+}
+
+fn request_suggestions(mut s: State) {
+    if s.movies == "" {
+        fill_row(mut s.home, ROW_BECAUSE, Vec.new())
+        fill_row(mut s.home, ROW_THEME, Vec.new())
+    } else if wait_for(mut s.home, ROW_BECAUSE) {
+        s.outbox.push(.Because { token: s.token.clone(), library: s.movies.clone(), stamp: s.epoch })
+    }
+    if wait_for(mut s.home, ROW_RATED) {
+        s.outbox.push(.Rated { token: s.token.clone(), stamp: s.epoch })
+    }
+    if s.movies != "" && wait_for(mut s.home, ROW_THEME) {
+        s.outbox.push(.Themed { token: s.token.clone(), library: s.movies.clone(), tag: theme_tag(theme_of(s.seed)), stamp: s.epoch })
+    }
+}
+
+fn place_suggestions(mut s: State, row: u64, categories: Vec<Category>) {
+    let _ = row_current(mut s.home, row)
+    let taken = taken_for(s.home, row)
+    if row == ROW_BECAUSE {
+        match because(s.lang, categories, taken, s.seed) {
+            .Some(pick) => {
+                s.home.rows[row].title = pick.title.clone()
+                fill_row(mut s.home, row, pick.cards.clone())
+            }
+            .None => fill_row(mut s.home, row, Vec.new())
+        }
+        return
+    }
+    let found: Vec<Card> = if categories.len() > 0u64 { categories[0u64].cards.clone() } else { Vec.new() }
+    if row == ROW_RATED {
+        fill_row(mut s.home, row, tidy(acclaimed(found), taken))
+    } else {
+        s.home.rows[row].title = theme_title(s.lang, theme_of(s.seed))
+        fill_row(mut s.home, row, tidy(found, taken))
+    }
+}
+
+fn forget_started(mut h: Home, card: Card) {
+    let id = if card.kind == "Episode" { card.series.clone() } else { card.id.clone() }
+    if !holds(h.started, id) { h.started.push(id.clone()) }
+    let row = ROW_BECAUSE
+    while row <= ROW_THEME {
+        let i = 0u64
+        while i < h.rows[row].cards.len() {
+            if h.rows[row].cards[i].id == id {
+                drop_card(mut h, row, id)
+                break
+            }
+            i += 1u64
+        }
+        row += 1u64
+    }
+}

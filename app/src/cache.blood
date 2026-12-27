@@ -1,0 +1,64 @@
+namespace hemogoblin
+
+@derive(Copy)
+struct Shown {
+    id: ui.ImageId
+    width: u32
+    height: u32
+}
+
+struct Slot {
+    key: str
+    image: Shown
+    used: u64
+}
+
+struct Cache {
+    limit: u64
+    slots: Vec<Slot> = Vec.new()
+    clock: u64 = 0u64
+}
+
+fn slot_of(c: Cache, key: str) -> Option<u64> {
+    let i = 0u64
+    while i < c.slots.len() {
+        if c.slots[i].key == key { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+fn find(c: Cache, key: str) -> Option<Shown> {
+    match slot_of(c, key) {
+        .Some(i) => .Some(c.slots[i].image)
+        .None => .None
+    }
+}
+
+fn touch(mut c: Cache, key: str) -> bool {
+    match slot_of(c, key) {
+        .Some(i) => {
+            c.clock += 1u64
+            c.slots[i].used = c.clock
+            true
+        }
+        .None => false
+    }
+}
+
+fn keep(mut c: Cache, key: str, image: Shown) -> Option<ui.ImageId> {
+    c.clock += 1u64
+    if c.slots.len() < c.limit {
+        c.slots.push(Slot { key: key.clone(), image, used: c.clock })
+        return .None
+    }
+    let oldest = 0u64
+    let i = 1u64
+    while i < c.slots.len() {
+        if c.slots[i].used < c.slots[oldest].used { oldest = i }
+        i += 1u64
+    }
+    let evicted = c.slots[oldest].image.id
+    c.slots[oldest] = Slot { key: key.clone(), image, used: c.clock }
+    .Some(evicted)
+}

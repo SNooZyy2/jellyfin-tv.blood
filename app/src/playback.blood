@@ -1,0 +1,144 @@
+namespace hemogoblin
+
+@derive(std.Json) struct DirectPlay { Type: str }
+@derive(std.Json) struct Conversion { Type: str, Context: str, Container: str, Protocol: str, VideoCodec: str, AudioCodec: str }
+@derive(std.Json) struct SubtitleSupport { Format: str, Method: str }
+@derive(std.Json) struct DeviceProfile { Name: str, MaxStreamingBitrate: u64, MaxStaticBitrate: u64, DirectPlayProfiles: Vec<DirectPlay>, TranscodingProfiles: Vec<Conversion>, SubtitleProfiles: Vec<SubtitleSupport>, CodecProfiles: Vec<CodecLimit> }
+@derive(std.Json) struct Limit { Condition: str, Property: str, Value: str, IsRequired: bool }
+@derive(std.Json) struct CodecLimit { Type: str, Conditions: Vec<Limit> }
+@derive(std.Json) struct PlaybackQuestion { DeviceProfile: DeviceProfile, MaxStreamingBitrate: u64, MediaSourceId: Option<str>, AudioStreamIndex: Option<u64>, SubtitleStreamIndex: i64 }
+@derive(std.Json) struct Stream { Index: u64, Type: str, Language: Option<str>, Title: Option<str>, IsForced: Option<bool>, IsHearingImpaired: Option<bool>, IsExternal: Option<bool>, Codec: Option<str>, Channels: Option<u64>, DeliveryMethod: Option<str>, DeliveryUrl: Option<str> }
+@derive(std.Json) struct SourceReply { Id: str, SupportsDirectPlay: bool, TranscodingUrl: Option<str>, MediaStreams: Vec<Stream>, DefaultAudioStreamIndex: Option<i64> }
+@derive(std.Json) struct PlaybackReply { MediaSources: Vec<SourceReply>, PlaySessionId: Option<str> }
+@derive(std.Json) struct PlaystateBody { ItemId: str, MediaSourceId: str, PlaySessionId: str, PositionTicks: u64, IsPaused: bool, CanSeek: bool, PlayMethod: str }
+
+const MAX_BITRATE: u64 = 1000000000u64
+
+fn bitrate_of(level: u64) -> u64 {
+    if level == 1080u64 { return 20000000u64 }
+    if level == 720u64 { return 8000000u64 }
+    if level == 480u64 { return 3000000u64 }
+    MAX_BITRATE
+}
+
+fn limits(level: u64) -> Vec<CodecLimit> {
+    let out: Vec<CodecLimit> = Vec.new()
+    if level == ORIGINAL { return out }
+    let width = if level == 1080u64 { 1920u64 } else if level == 720u64 { 1280u64 } else { 854u64 }
+    let conditions: Vec<Limit> = Vec.new()
+    conditions.push(Limit { Condition: "LessThanEqual", Property: "Height", Value: "${level}", IsRequired: false })
+    conditions.push(Limit { Condition: "LessThanEqual", Property: "Width", Value: "${width}", IsRequired: false })
+    out.push(CodecLimit { Type: "Video", Conditions: move conditions })
+    out
+}
+
+fn device_profile(level: u64) -> DeviceProfile {
+    let direct: Vec<DirectPlay> = Vec.new()
+    direct.push(DirectPlay { Type: "Video" })
+    direct.push(DirectPlay { Type: "Audio" })
+    let conversions: Vec<Conversion> = Vec.new()
+    conversions.push(Conversion { Type: "Video", Context: "Streaming", Container: "ts", Protocol: "hls", VideoCodec: "h264", AudioCodec: "aac,ac3" })
+    let subtitles: Vec<SubtitleSupport> = Vec.new()
+    let formats = ["srt", "subrip", "ass", "ssa", "pgssub", "dvdsub", "vtt"]
+    let i = 0u64
+    while i < formats.len() {
+        subtitles.push(SubtitleSupport { Format: formats[i].clone(), Method: "Embed" })
+        i += 1u64
+    }
+    let external = ["srt", "subrip", "ass", "ssa", "vtt"]
+    let j = 0u64
+    while j < external.len() {
+        subtitles.push(SubtitleSupport { Format: external[j].clone(), Method: "External" })
+        j += 1u64
+    }
+    DeviceProfile { Name: "Hemogoblin mpv", MaxStreamingBitrate: bitrate_of(level), MaxStaticBitrate: bitrate_of(level), DirectPlayProfiles: move direct, TranscodingProfiles: move conversions, SubtitleProfiles: move subtitles, CodecProfiles: limits(level) }
+}
+
+fn question(level: u64, source: str, audio: u64, burned: u64) -> PlaybackQuestion {
+    PlaybackQuestion {
+        DeviceProfile: device_profile(level),
+        MaxStreamingBitrate: bitrate_of(level),
+        MediaSourceId: if source == "" { .None } else { .Some(source.clone()) },
+        AudioStreamIndex: if audio == 0u64 { .None } else { .Some(audio - 1u64) },
+        SubtitleStreamIndex: if burned == 0u64 { -1i64 } else { (burned - 1u64).to_i64() },
+    }
+}
+
+fn fetch_playback(api: Jellyfin, token: str, item: str, move question: PlaybackQuestion) -> Event needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let request = prepare(api, http.ClientRequest.post("${api.server}/Items/${item}/PlaybackInfo").with_json(question), token)?
+    let reply = http.Client.execute(request)?
+    if reply.status == 401u16 { return .Unauthorized }
+    let answer = reply.filter_status_ok()?.json<PlaybackReply>()?
+    playback_of(api.server, item, move answer)
+}
+
+fn playback_of(server: str, item: str, move answer: PlaybackReply) -> Event {
+    if answer.MediaSources.len() == 0u64 { return .PlaybackRefused { item: item.clone() } }
+    let direct = answer.MediaSources[0u64].SupportsDirectPlay
+    let source = answer.MediaSources[0u64].Id.clone()
+    let session = text_of(answer.PlaySessionId.clone())
+    let path = if direct {
+        "/Videos/${item}/stream?static=true&mediaSourceId=${source}&playSessionId=${session}"
+    } else {
+        text_of(answer.MediaSources[0u64].TranscodingUrl.clone())
+    }
+    let url = own_address(server, path)
+    if url == "" { return .PlaybackRefused { item: item.clone() } }
+    let streams: Vec<Stream> = Vec.new()
+    let default_audio = 0u64
+    let default_index = 0u64
+    let sounds = 0u64
+    let preferred = answer.MediaSources[0u64].DefaultAudioStreamIndex ?? -1i64
+    let i = 0u64
+    while i < answer.MediaSources[0u64].MediaStreams.len() {
+        let stream = answer.MediaSources[0u64].MediaStreams[i].clone()
+        if stream.Type == "Audio" && stream.IsExternal != .Some(true) {
+            sounds += 1u64
+            if preferred >= 0i64 && stream.Index == preferred.to_u64() {
+                default_audio = sounds
+                default_index = stream.Index + 1u64
+            }
+        }
+        let address = text_of(stream.DeliveryUrl.clone())
+        let kept = own_address(server, address)
+        let foreign = address != "" && kept == ""
+        stream.DeliveryUrl = if kept == "" { .None } else { .Some(move kept) }
+        if !foreign || (direct && stream.IsExternal != .Some(true)) { streams.push(move stream) }
+        i += 1u64
+    }
+    .PlaybackReady { item: item.clone(), url: move url, source: move source, session: move session, streams: move streams, default_audio, default_index, transcoding: !direct }
+}
+
+fn own_address(server: str, address: str) -> str {
+    if address.starts_with("${server}/") { return without_key(address) }
+    if address.starts_with("/") { return "${server}${without_key(address)}" }
+    ""
+}
+
+fn without_key(address: str) -> str {
+    let parts = address.split("?")
+    if parts.len() < 2u64 { return address.clone() }
+    let kept: Vec<str> = Vec.new()
+    let pairs = parts[1u64].split("&")
+    let i = 0u64
+    while i < pairs.len() {
+        let name = std.text.lower(pairs[i].split("=")[0u64])
+        if name != "apikey" && name != "api_key" { kept.push(pairs[i].clone()) }
+        i += 1u64
+    }
+    if kept.len() == 0u64 { return parts[0u64].clone() }
+    "${parts[0u64]}?${std.text.join(kept, "&")}"
+}
+
+fn send_playstate(api: Jellyfin, token: str, kind: Report, move body: PlaystateBody) -> Event needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let ending = match kind {
+        .Started => ""
+        .Progress => "/Progress"
+        .Stopped => "/Stopped"
+    }
+    let request = prepare(api, http.ClientRequest.post("${api.server}/Sessions/Playing${ending}").with_json(body), token)?
+    let reply = http.Client.execute(request)?
+    if reply.status == 401u16 { return .Unauthorized }
+    let _ = reply.filter_status_ok()?
+    .Reported
+}

@@ -1,0 +1,40 @@
+namespace hemogoblin
+
+fn answered_with(direct: str, transcoding: str, delivery: str) -> Event {
+    let json = "{\"PlaySessionId\":\"n\",\"MediaSources\":[{\"Id\":\"m\",\"SupportsDirectPlay\":${direct},\"TranscodingUrl\":\"${transcoding}\",\"MediaStreams\":[{\"Index\":0,\"Type\":\"Subtitle\",\"IsExternal\":true,\"DeliveryMethod\":\"External\",\"DeliveryUrl\":\"${delivery}\"}]}]}"
+    try {
+        playback_of("http://jellyfin:8096", "a", std.json.decode<PlaybackReply>(json)?)
+    } catch {
+        std.json.Bad { .. } => .CodePending
+    }
+}
+
+fn subtitle_address(delivery: str) -> str {
+    match answered_with("true", "", delivery) {
+        .PlaybackReady { streams, .. } => if streams.len() == 0u64 { "" } else { text_of(streams[0u64].DeliveryUrl.clone()) }
+        _ => "no playback"
+    }
+}
+
+fn stream_address(transcoding: str) -> str {
+    match answered_with("false", transcoding, "") {
+        .PlaybackReady { url, .. } => url.clone()
+        .PlaybackRefused { .. } => "refused"
+        _ => "no answer"
+    }
+}
+
+test "subtitle addresses outside the own server are dropped" {
+    assert subtitle_address("/s.srt?api_key=x") == "http://jellyfin:8096/s.srt"
+    assert subtitle_address("http://jellyfin:8096/s.srt?ApiKey=x") == "http://jellyfin:8096/s.srt"
+    assert subtitle_address("http://foreign.example/s.srt") == ""
+    assert subtitle_address("http://jellyfin:8096.foreign.example/s.srt") == ""
+    assert subtitle_address("@foreign.example/s.srt") == ""
+}
+
+test "a converted stream outside the own server is not played" {
+    assert stream_address("/v.m3u8?api_key=x") == "http://jellyfin:8096/v.m3u8"
+    assert stream_address("http://jellyfin:8096/v.m3u8") == "http://jellyfin:8096/v.m3u8"
+    assert stream_address("http://foreign.example/v.m3u8") == "refused"
+    assert stream_address("@foreign.example/v.m3u8") == "refused"
+}

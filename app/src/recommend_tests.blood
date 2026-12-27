@@ -1,0 +1,298 @@
+namespace hemogoblin
+
+fn movie_card(id: str, collection: str) -> Card {
+    Card { id: id.clone(), title: id.clone(), kind: "Movie", collection: collection.clone() }
+}
+
+fn movie_cards(names: [str]) -> Vec<Card> {
+    let cards: Vec<Card> = Vec.new()
+    let i = 0u64
+    while i < names.len() {
+        cards.push(movie_card(names[i], ""))
+        i += 1u64
+    }
+    cards
+}
+
+fn spelled(cards: Vec<Card>) -> str {
+    let out = ""
+    let i = 0u64
+    while i < cards.len() {
+        out = "${out}${cards[i].id}"
+        i += 1u64
+    }
+    out
+}
+
+test "seen, started, taken, repeated and same collection titles fall out" {
+    let cards = movie_cards(["a", "b", "c", "d", "e", "f", "g"])
+    cards.push(movie_card("a", ""))
+    cards.push(movie_card("h", "7"))
+    cards.push(movie_card("i", "7"))
+    cards[1u64].played = true
+    cards[2u64].started = true
+    let taken: Vec<str> = Vec.new()
+    taken.push("d")
+    assert spelled(tidy(cards, taken)) == "aefgh"
+}
+
+test "a row holds at most twenty titles and none below three" {
+    let many: Vec<Card> = Vec.new()
+    let i = 0u64
+    while i < 30u64 {
+        many.push(movie_card("${i}", ""))
+        i += 1u64
+    }
+    assert tidy(many, Vec.new()).len() == 20u64
+    assert tidy(movie_cards(["a", "b"]), Vec.new()).len() == 0u64
+    assert tidy(movie_cards(["a", "b", "c"]), Vec.new()).len() == 3u64
+}
+
+test "rated films need a critic score of eighty, series and unrated films do not" {
+    let cards = movie_cards(["a", "b", "c", "d"])
+    cards[0u64].critic = .Some(79u32)
+    cards[1u64].critic = .Some(80u32)
+    cards[3u64].critic = .Some(10u32)
+    cards[3u64].kind = "Series"
+    assert spelled(acclaimed(cards)) == "bcd"
+}
+
+fn category(kind: str, baseline: str, move cards: Vec<Card>) -> Category {
+    Category { kind: kind.clone(), baseline: baseline.clone(), cards: move cards }
+}
+
+fn occasions() -> Vec<Category> {
+    let first = movie_cards(["a", "b", "c"])
+    first[0u64].collection = "potter"
+    let second = movie_cards(["d", "e", "f"])
+    second[0u64].collection = "potter"
+    let categories: Vec<Category> = Vec.new()
+    categories.push(category("SimilarToRecentlyPlayed", "One", move first))
+    categories.push(category("SimilarToRecentlyPlayed", "Two", move second))
+    categories.push(category("SimilarToRecentlyPlayed", "Small", movie_cards(["g", "h"])))
+    categories.push(category("Unknown", "Foreign", movie_cards(["i", "j", "k"])))
+    categories.push(category("HasLikedDirector", "Director", movie_cards(["l", "m", "n"])))
+    categories
+}
+
+test "occasions that start with the same collection count as one and each can be drawn" {
+    let drawn = because(.English, occasions(), Vec.new(), 0u64)
+    let other = because(.English, occasions(), Vec.new(), 1u64)
+    let third = because(.English, occasions(), Vec.new(), 2u64)
+    match drawn {
+        .Some(pick) => {
+            assert pick.title == "Because you watched “One”"
+            assert spelled(pick.cards) == "abc"
+        }
+        .None => assert false
+    }
+    match other {
+        .Some(pick) => assert pick.title == "More from Director"
+        .None => assert false
+    }
+    match third {
+        .Some(pick) => assert pick.title == "Because you watched “One”"
+        .None => assert false
+    }
+}
+
+fn suggestion(mut s: State, row: u64, move cards: Vec<Card>) {
+    let categories: Vec<Category> = Vec.new()
+    categories.push(category("SimilarToLikedItem", "Fave", move cards))
+    apply(mut s, .Suggested { row, stamp: s.epoch, categories: move categories })
+}
+
+fn suggestions_asked(s: State) -> u64 {
+    let out = 0u64
+    let i = 0u64
+    while i < s.outbox.len() {
+        if is_suggestion(s.outbox[i]) { out += 1u64 }
+        i += 1u64
+    }
+    out
+}
+
+fn libraries(mut s: State) {
+    s.outbox = Vec.new()
+    apply(mut s, .Libraries { movies: "m", shows: "s" })
+}
+
+test "suggestions are asked for once and again only after a failure" {
+    let s = started()
+    libraries(mut s)
+    assert suggestions_asked(s) == 3u64
+    libraries(mut s)
+    assert suggestions_asked(s) == 0u64
+    suggestion(mut s, ROW_RATED, movie_cards(["a", "b", "c"]))
+    apply(mut s, .Failed { asked: .Themed { token: "t", library: "m", tag: "spy", stamp: s.epoch }, status: 500u16 })
+    assert !s.offline
+    assert s.notice == ""
+    libraries(mut s)
+    assert suggestions_asked(s) == 1u64
+    assert spelled(s.home.rows[ROW_RATED].cards) == "abc"
+}
+
+test "a title stands in one suggestion row only" {
+    let s = started()
+    libraries(mut s)
+    suggestion(mut s, ROW_BECAUSE, movie_cards(["a", "b", "c"]))
+    suggestion(mut s, ROW_RATED, movie_cards(["a", "d", "e", "f"]))
+    assert s.home.rows[ROW_BECAUSE].title == "Because you liked “Fave”"
+    assert spelled(s.home.rows[ROW_RATED].cards) == "def"
+}
+
+test "without a film library only the rated row is asked for" {
+    let s = started()
+    s.outbox = Vec.new()
+    apply(mut s, .Libraries { movies: "", shows: "s" })
+    assert suggestions_asked(s) == 1u64
+    assert s.home.rows[ROW_BECAUSE].loaded
+    assert s.home.rows[ROW_THEME].loaded
+}
+
+test "an answer from before the sign-out fills nothing" {
+    let s = started()
+    libraries(mut s)
+    let old = s.epoch
+    sign_out(mut s)
+    apply(mut s, .Authenticated { token: "u", name: "n" })
+    let categories: Vec<Category> = Vec.new()
+    categories.push(category("", "", movie_cards(["a", "b", "c"])))
+    apply(mut s, .Suggested { row: ROW_RATED, stamp: old, categories: move categories })
+    assert s.home.rows[ROW_RATED].cards.len() == 0u64
+    assert !s.home.rows[ROW_RATED].loaded
+}
+
+test "a row filled above the chosen one leaves the selection and does not scroll" {
+    let s = started()
+    libraries(mut s)
+    apply(mut s, .RowLoaded { row: ROW_MOVIES, cards: movie_cards(["a", "b"]) })
+    steer(mut s, .Right)
+    let before = s.home.shifted
+    suggestion(mut s, ROW_RATED, movie_cards(["c", "d", "e"]))
+    assert s.home.focus == ROW_MOVIES
+    assert s.home.rows[ROW_MOVIES].column == 1u64
+    assert s.home.shifted != before
+}
+
+fn running(mut s: State, card: Card, origin: str) {
+    s.origin = origin.clone()
+    start_playback(mut s, card.clone(), 0u64)
+    s.play.phase = .Running
+    heard(mut s, "{\"event\":\"file-loaded\"}")
+}
+
+test "a started title leaves the suggestion rows, an episode takes its series along" {
+    let s = started()
+    libraries(mut s)
+    suggestion(mut s, ROW_BECAUSE, movie_cards(["a", "b", "c"]))
+    suggestion(mut s, ROW_RATED, movie_cards(["show", "e", "f"]))
+    running(mut s, movie_card("b", ""), "grid")
+    assert spelled(s.home.rows[ROW_BECAUSE].cards) == "ac"
+    running(mut s, Card { id: "x", title: "x", kind: "Episode", series: "show" }, "search")
+    assert spelled(s.home.rows[ROW_RATED].cards) == "ef"
+}
+
+test "a start is counted once, also across a change of quality, and not when it fails" {
+    let s = started()
+    running(mut s, movie_card("a", ""), "new-movies")
+    switched(mut s)
+    heard(mut s, "{\"event\":\"file-loaded\"}")
+    assert s.begun.len() == 1u64
+    assert s.begun[0u64] == "new-movies"
+
+    let t = started()
+    start_playback(mut t, movie_card("a", ""), 0u64)
+    give_up(mut t, "a")
+    assert t.begun.len() == 0u64
+}
+
+test "the origin of a title page is the row, the grid or the search" {
+    let s = started()
+    libraries(mut s)
+    suggestion(mut s, ROW_BECAUSE, movie_cards(["a", "b", "c"]))
+    select(mut s)
+    assert s.origin == "recommended-because"
+    s.pages = Vec.new()
+    apply(mut s, .RowLoaded { row: ROW_SHOWS, cards: one(episode("z", 1u32, 1u32)) })
+    steer(mut s, .Down)
+    select(mut s)
+    assert s.origin == "new-shows"
+    apply(mut s, .EpisodesLoaded { series: "z", cards: one(episode("z", 1u32, 1u32)) })
+    select(mut s)
+    select(mut s)
+    assert s.title.card.id == "z-1-1"
+    assert s.origin == "new-shows"
+}
+
+test "an unreachable suggestion does not take the app offline" {
+    let s = started()
+    libraries(mut s)
+    s.outbox = Vec.new()
+    apply(mut s, .Failed { asked: .Because { token: "t", library: "m", stamp: s.epoch }, status: 0u16 })
+    apply(mut s, .Failed { asked: .Rated { token: "t", stamp: s.epoch }, status: 504u16 })
+    apply(mut s, .Failed { asked: .Themed { token: "t", library: "m", tag: "spy", stamp: s.epoch }, status: 0u16 })
+    assert !s.offline
+    assert s.outbox.len() == 0u64
+}
+
+fn refused(event: Event) -> u16 {
+    match event {
+        .Failed { status, .. } => status
+        _ => 0u16
+    }
+}
+
+test "a late 401 of a suggestion stays a failure of that request" {
+    let stub = http.ClientStubConfig.empty().with_default_reply(http.StubReply.Ok { status: 401u16 })
+    provide { http.Client.Stub(move stub) } {
+        let api = Jellyfin { server: "http://jellyfin", device: "d" }
+        assert refused(perform(api, .Because { token: "t", library: "m", stamp: 0u64 })) == 401u16
+        assert refused(perform(api, .Rated { token: "t", stamp: 0u64 })) == 401u16
+        assert refused(perform(api, .Themed { token: "t", library: "m", tag: "spy", stamp: 0u64 })) == 401u16
+    }
+}
+
+test "OK without an arrow key keeps the row when a suggestion arrives later" {
+    let s = started()
+    libraries(mut s)
+    apply(mut s, .RowLoaded { row: ROW_MOVIES, cards: movie_cards(["a", "b"]) })
+    select(mut s)
+    assert !go_back(mut s)
+    suggestion(mut s, ROW_RATED, movie_cards(["c", "d", "e"]))
+    assert s.home.focus == ROW_MOVIES
+}
+
+test "a released OK in a row with options keeps that row as well" {
+    let s = started()
+    apply(mut s, .RowLoaded { row: ROW_NEXT, cards: one(episode("b", 1u32, 3u32)) })
+    press_ok(mut s)
+    release_ok(mut s)
+    assert !go_back(mut s)
+    resumed(mut s)
+    assert s.home.focus == ROW_NEXT
+}
+
+test "the options key keeps its row as well" {
+    let s = started()
+    apply(mut s, .RowLoaded { row: ROW_NEXT, cards: one(episode("b", 1u32, 3u32)) })
+    toggle_options(mut s)
+    assert !go_back(mut s)
+    resumed(mut s)
+    assert s.home.focus == ROW_NEXT
+}
+
+test "a film to resume carries its tagline, an episode does not" {
+    let body = "{\"Items\":[{\"Id\":\"f\",\"Name\":\"Film\",\"Type\":\"Movie\",\"Taglines\":[\"Tagline\"]},{\"Id\":\"e\",\"Name\":\"Episode one\",\"Type\":\"Episode\",\"Taglines\":[\"Tagline\"]}]}"
+    let stub = http.ClientStubConfig.empty().with_default_reply(http.StubReply.Ok { status: 200u16, body: std.bytes.of_str(body) })
+    provide { http.Client.Stub(move stub) } {
+        let api = Jellyfin { server: "http://jellyfin", device: "d" }
+        match perform(api, .Resume { token: "t" }) {
+            .RowLoaded { cards, .. } => {
+                assert cards[0u64].tagline == "Tagline"
+                assert cards[1u64].tagline == ""
+            }
+            _ => assert false
+        }
+    }
+}

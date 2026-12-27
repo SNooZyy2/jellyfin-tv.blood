@@ -1,0 +1,692 @@
+namespace hemogoblin
+
+@derive(Copy, Eq) enum Screen { Connecting, Code, Home }
+
+@derive(Copy, Eq) enum Msg { Poll, Retry, Wake, Left, Right, Up, Down, Select, Release, Held, Options, Typed, Back, Leave, Progress, HideOverlay }
+
+const CARD_PICTURES: u64 = 96u64
+const BACKDROP_PICTURES: u64 = 6u64
+const PICTURES_IN_FLIGHT: u64 = 3u64
+
+struct State {
+    server: str
+    token: str
+    screen: Screen = Screen.Connecting
+    lang: Lang = Lang.English
+    audio: str = "en"
+    code: str = ""
+    secret: str = ""
+    name: str = ""
+    offline: bool = false
+    busy: bool = false
+    token_changed: bool = false
+    quality: u64 = 0u64
+    quality_changed: bool = false
+    unsent: Vec<Request> = Vec.new()
+    waiting: u64 = 0u64
+    outbox: Vec<Request> = Vec.new()
+    home: Home
+    cards: Cache
+    backdrops: Cache
+    pending: Vec<str> = Vec.new()
+    failed: Vec<str> = Vec.new()
+    movies: str = ""
+    shows: str = ""
+    pages: Vec<Page> = Vec.new()
+    grid: Grid = Grid {}
+    title: Title = Title { card: Card { id: "", title: "" } }
+    show: Show = Show { card: Card { id: "", title: "" } }
+    search: Search = Search {}
+    grids: u64 = 0u64
+    playing: bool = false
+    play: Playback = Playback { card: Card { id: "", title: "" } }
+    player_out: Vec<str> = Vec.new()
+    player_fd: i32 = -1i32
+    notice: str = ""
+    holding: u64 = 0u64
+    holds: u64 = 0u64
+    options: bool = false
+    option: u64 = 0u64
+    option_row: u64 = 0u64
+    option_card: Card = Card { id: "", title: "" }
+    hidden_changed: bool = false
+    seed: u64 = 0u64
+    epoch: u64 = 0u64
+    origin: str = ""
+    begun: Vec<str> = Vec.new()
+}
+
+fn new_state(server: str, token: str) -> State {
+    let s = State {
+        server: server.clone(),
+        token: token.clone(),
+        home: new_home(),
+        cards: Cache { limit: CARD_PICTURES },
+        backdrops: Cache { limit: BACKDROP_PICTURES },
+    }
+    if s.token == "" { send(mut s, .Initiate) } else { send(mut s, .Me { token: token.clone() }) }
+    s
+}
+
+fn speak(mut s: State, lang: Lang, audio: str) {
+    s.lang = lang
+    s.audio = audio.clone()
+    title_rows(mut s.home, lang)
+}
+
+fn take_request(mut s: State) -> Option<Request> {
+    try {
+        let request = s.outbox.remove(0u64)?
+        if !is_suggestion(request) { s.waiting += 1u64 }
+        .Some(move request)
+    } catch {
+        std.NotFound { .. } => .None
+    }
+}
+
+fn unreachable(status: u16) -> bool {
+    status == 0u16 || status == 502u16 || status == 503u16 || status == 504u16
+}
+
+fn failed_request(mut s: State, move asked: Request, status: u16) {
+    let away = unreachable(status)
+    match move asked {
+        .Me { .. } => sign_in_failed(mut s)
+        .Initiate => sign_in_failed(mut s)
+        .CheckCode { .. } => sign_in_failed(mut s)
+        .Authenticate { .. } => sign_in_failed(mut s)
+        .Libraries { .. } => if away { s.offline = true }
+        .Resume { .. } => {
+            let _ = row_current(mut s.home, ROW_RESUME)
+            if away { s.offline = true }
+        }
+        .NextUp { .. } => {
+            let _ = row_current(mut s.home, ROW_NEXT)
+            if away { s.offline = true }
+        }
+        .Latest { .. } => if away { s.offline = true }
+        .Because { stamp, .. } => suggestion_failed(mut s, ROW_BECAUSE, stamp)
+        .Rated { stamp, .. } => suggestion_failed(mut s, ROW_RATED, stamp)
+        .Themed { stamp, .. } => suggestion_failed(mut s, ROW_THEME, stamp)
+        .Facets { library, .. } => {
+            if library == s.grid.library { s.grid.facets_broken = true }
+            if away { s.offline = true }
+        }
+        .GridPage { stamp, .. } => {
+            if stamp == s.grid.stamp {
+                s.grid.loading = false
+                s.grid.broken = true
+            }
+            if away { s.offline = true }
+        }
+        .Search { query: asked, .. } => if away { s.offline = true } else { s.search.broken = asked.clone() }
+        .Item { id, .. } => if away { s.offline = true } else if status == 404u16 { gone(mut s, id) }
+        .Episodes { series, .. } => if away { s.offline = true } else if status == 404u16 { gone(mut s, series) }
+        .SetPosition { id, .. } => removal_failed(mut s, id)
+        .PlaybackInfo { item, .. } => {
+            if away { s.offline = true }
+            give_up(mut s, item)
+        }
+        .Playstate { token, kind, item, source, session, position, paused, transcoding } => if kind == .Stopped && (away || status >= 500u16) {
+            s.unsent.push(.Playstate { token: move token, kind, item: move item, source: move source, session: move session, position, paused, transcoding })
+            s.offline = true
+        }
+    }
+}
+
+fn suggestion_failed(mut s: State, row: u64, stamp: u64) {
+    if stamp == s.epoch { let _ = row_current(mut s.home, row) }
+}
+
+fn sign_in_failed(mut s: State) {
+    s.busy = false
+    s.offline = true
+}
+
+fn give_up(mut s: State, item: str) {
+    if item != s.play.card.id { return }
+    keep_running_level(mut s)
+    s.play.switching = false
+    s.play.restoring = false
+    if s.playing && s.play.phase == .Preparing {
+        s.playing = false
+        s.notice = start_failed(s.lang)
+    }
+}
+
+fn gone(mut s: State, id: str) {
+    let shown = match top_page(s) {
+        .Some(page) => (page == .Title && s.title.card.id == id) || (page == .Series && s.show.card.id == id)
+        .None => false
+    }
+    if !shown { return }
+    let _ = back(mut s)
+    s.notice = title_gone(s.lang)
+    load_home(mut s)
+}
+
+fn drop_unsent(mut s: State, item: str) {
+    let kept: Vec<Request> = Vec.new()
+    let i = 0u64
+    while i < s.unsent.len() {
+        let other = match s.unsent[i].clone() {
+            .Playstate { item: reported, .. } => reported != item
+            _ => true
+        }
+        if other { kept.push(s.unsent[i].clone()) }
+        i += 1u64
+    }
+    s.unsent = move kept
+}
+
+fn send_again(mut s: State) {
+    let i = 0u64
+    while i < s.unsent.len() {
+        match s.unsent[i].clone() {
+            .Playstate { kind, item, source, session, position, paused, transcoding, .. } => s.outbox.push(.Playstate { token: s.token.clone(), kind, item: move item, source: move source, session: move session, position, paused, transcoding })
+            _ => {}
+        }
+        i += 1u64
+    }
+    s.unsent = Vec.new()
+}
+
+fn send(mut s: State, move request: Request) {
+    s.busy = true
+    s.outbox.push(move request)
+}
+
+fn answered(mut s: State) {
+    s.busy = false
+    s.offline = false
+}
+
+fn load_home(mut s: State) {
+    s.failed = Vec.new()
+    expect_row(mut s.home, ROW_RESUME)
+    expect_row(mut s.home, ROW_NEXT)
+    s.outbox.push(.Resume { token: s.token.clone() })
+    s.outbox.push(.NextUp { token: s.token.clone() })
+    s.outbox.push(.Libraries { token: s.token.clone() })
+}
+
+fn enter_home(mut s: State, move name: str) {
+    s.name = move name
+    s.screen = .Home
+    load_home(mut s)
+}
+
+fn sign_out(mut s: State) {
+    if s.token == "" { return }
+    s.token = ""
+    s.token_changed = true
+    s.name = ""
+    s.screen = .Connecting
+    let hidden = s.home.hidden.clone()
+    s.home = new_home()
+    s.home.hidden = move hidden
+    title_rows(mut s.home, s.lang)
+    s.options = false
+    s.holding = 0u64
+    s.epoch += 1u64
+    s.pages = Vec.new()
+    s.unsent = Vec.new()
+    s.playing = false
+    s.pending = Vec.new()
+    s.failed = Vec.new()
+    send(mut s, .Initiate)
+}
+
+fn apply(mut s: State, move event: Event) {
+    match event {
+        .PictureReady { .. } => {}
+        .PictureFailed { .. } => {}
+        .Suggested { .. } => {}
+        .Failed { asked, .. } => if !is_suggestion(asked) && s.waiting > 0u64 { s.waiting -= 1u64 }
+        _ => if s.waiting > 0u64 { s.waiting -= 1u64 }
+    }
+    match move event {
+        .SignedIn { name } => {
+            answered(mut s)
+            enter_home(mut s, move name)
+        }
+        .Initiated { code, secret } => {
+            answered(mut s)
+            s.code = move code
+            s.secret = move secret
+            s.screen = .Code
+        }
+        .CodePending => answered(mut s)
+        .CodeConfirmed => {
+            answered(mut s)
+            let secret = s.secret.clone()
+            send(mut s, .Authenticate { secret: move secret })
+        }
+        .CodeExpired => {
+            answered(mut s)
+            send(mut s, .Initiate)
+        }
+        .Authenticated { token, name } => {
+            answered(mut s)
+            s.token = move token
+            s.token_changed = true
+            s.code = ""
+            s.secret = ""
+            enter_home(mut s, move name)
+        }
+        .Unauthorized => {
+            if s.token == "" { return }
+            answered(mut s)
+            sign_out(mut s)
+        }
+        .Failed { asked, status } => failed_request(mut s, move asked, status)
+        .Libraries { movies, shows } => {
+            if s.screen != .Home { return }
+            s.movies = movies.clone()
+            s.shows = shows.clone()
+            if movies == "" {
+                fill_row(mut s.home, ROW_MOVIES, Vec.new())
+            } else {
+                s.outbox.push(.Latest { token: s.token.clone(), row: ROW_MOVIES, library: move movies })
+            }
+            if shows == "" {
+                fill_row(mut s.home, ROW_SHOWS, Vec.new())
+            } else {
+                s.outbox.push(.Latest { token: s.token.clone(), row: ROW_SHOWS, library: move shows })
+            }
+            request_suggestions(mut s)
+        }
+        .Suggested { row, stamp, categories } => {
+            if s.screen == .Home && stamp == s.epoch { place_suggestions(mut s, row, categories) }
+        }
+        .RowLoaded { row, cards } => {
+            if s.screen == .Home && row_current(mut s.home, row) {
+                let hidden = s.home.hidden.len()
+                load_row(mut s.home, row, move cards)
+                if s.home.hidden.len() != hidden { s.hidden_changed = true }
+            }
+        }
+        .GridLoaded { stamp, start, total, cards } => {
+            if stamp == s.grid.stamp { append_grid(mut s.grid, start, total, move cards) }
+        }
+        .Faceted { library, genres, years } => {
+            if library == s.grid.library {
+                s.grid.genres = genres.clone()
+                s.grid.decades = decades(years)
+            }
+        }
+        .ItemLoaded { card } => {
+            if card.id == s.title.card.id {
+                s.title.card = card.clone()
+                if s.title.button >= buttons(s.lang, card).len() { s.title.button = 0u64 }
+            }
+            if card.id == s.show.card.id { s.show.card = card.clone() }
+        }
+        .Found { query: asked, cards } => place_results(mut s.search, asked, move cards)
+        .EpisodesLoaded { series, cards } => {
+            if series == s.show.card.id { place_episodes(mut s.show, move cards) }
+        }
+        .PlaybackReady { item, url, source, session, streams, default_audio, default_index, transcoding } => {
+            let switching = s.play.switching
+            if s.playing && (s.play.phase == .Preparing || (switching && s.play.phase == .Running)) && item == s.play.card.id {
+                if switching { report(mut s, .Stopped) }
+                s.play.url = url.clone()
+                s.play.source = source.clone()
+                s.play.session = session.clone()
+                s.play.streams = streams.clone()
+                s.play.default_audio = default_audio
+                s.play.default_index = default_index
+                s.play.transcoding = transcoding
+                s.play.level = s.quality
+                s.play.sound = if s.play.asked_audio != 0u64 { s.play.asked_audio } else { default_index }
+                s.play.burned = if transcoding { s.play.asked_burn } else { 0u64 }
+                if switching { switched(mut s) } else { s.play.phase = .Launching }
+            }
+        }
+        .PlaybackRefused { item } => give_up(mut s, item)
+        .Reported => {}
+        .PictureReady { key, .. } => forget(mut s.pending, key)
+        .PictureFailed { key } => {
+            forget(mut s.pending, key)
+            s.failed.push(move key)
+        }
+    }
+}
+
+fn holds(list: Vec<str>, key: str) -> bool {
+    let i = 0u64
+    while i < list.len() {
+        if list[i] == key { return true }
+        i += 1u64
+    }
+    false
+}
+
+fn forget(mut list: Vec<str>, key: str) {
+    let kept: Vec<str> = Vec.new()
+    let i = 0u64
+    while i < list.len() {
+        if list[i] != key { kept.push(list[i].clone()) }
+        i += 1u64
+    }
+    list = move kept
+}
+
+fn top_page(s: State) -> Option<Page> {
+    if s.pages.len() == 0u64 { return .None }
+    .Some(s.pages[s.pages.len() - 1u64])
+}
+
+fn request_more(mut s: State) {
+    s.grid.loading = true
+    s.grid.broken = false
+    let held = s.grid.cards.len()
+    let start = if s.grid.unplayed { 0u64 } else { held }
+    let limit = if s.grid.unplayed { held + GRID_BATCH } else { GRID_BATCH }
+    s.outbox.push(.GridPage { token: s.token.clone(), library: s.grid.library.clone(), kind: s.grid.kind.clone(), start, limit, terms: grid_terms(s.grid), stamp: s.grid.stamp })
+}
+
+fn refresh_grid(mut s: State) {
+    s.grids += 1u64
+    s.grid.stamp = s.grids
+    s.grid.cards = Vec.new()
+    s.grid.total = 0u64
+    s.grid.cursor = 0u64
+    s.grid.loaded = false
+    request_more(mut s)
+}
+
+fn request_facets(mut s: State) {
+    s.grid.facets_broken = false
+    s.outbox.push(.Facets { token: s.token.clone(), library: s.grid.library.clone(), kind: s.grid.kind.clone() })
+}
+
+fn open_grid(mut s: State, library: str, title: str, kind: str) {
+    if library == "" { return }
+    s.grid = Grid { lang: s.lang, library: library.clone(), title: title.clone(), kind: kind.clone() }
+    s.pages.push(.Grid)
+    refresh_grid(mut s)
+    request_facets(mut s)
+}
+
+fn open_title(mut s: State, move card: Card) {
+    let id = card.id.clone()
+    s.title = Title { card: move card }
+    s.pages.push(.Title)
+    s.outbox.push(.Item { token: s.token.clone(), id: move id })
+}
+
+fn open_show(mut s: State, series: str, move card: Card) {
+    let wanted = if card.kind == "Episode" { card.id.clone() } else { "" }
+    card.id = series.clone()
+    card.kind = "Series"
+    s.show = Show { card: move card, wanted: move wanted }
+    s.pages.push(.Series)
+    s.outbox.push(.Item { token: s.token.clone(), id: series.clone() })
+    s.outbox.push(.Episodes { token: s.token.clone(), series: series.clone() })
+}
+
+fn open_card(mut s: State, move card: Card) {
+    if card.kind == "Series" {
+        let id = card.id.clone()
+        open_show(mut s, id, move card)
+    } else {
+        open_title(mut s, move card)
+    }
+}
+
+fn open_search(mut s: State) {
+    s.search = Search {}
+    s.pages.push(.Search)
+}
+
+fn ask_search(mut s: State) {
+    s.search.due = false
+    s.search.broken = ""
+    let asked = query(s.search)
+    if asked != "" { s.outbox.push(.Search { token: s.token.clone(), query: move asked }) }
+}
+
+fn row_origin(row: u64) -> str {
+    let origins = ["continue-watching", "next-up", "recommended-because", "recommended-rated", "recommended-theme", "new-movies", "new-shows"]
+    origins[row].clone()
+}
+
+fn select_home(mut s: State) {
+    if s.home.on_menu {
+        if s.home.menu == 0u64 {
+            open_grid(mut s, s.movies.clone(), movies_label(s.lang), "Movie")
+        } else if s.home.menu == 1u64 {
+            open_grid(mut s, s.shows.clone(), shows_label(s.lang), "Series")
+        } else {
+            open_search(mut s)
+        }
+        return
+    }
+    s.home.chosen = true
+    let in_shows = s.home.focus == ROW_SHOWS
+    s.origin = row_origin(s.home.focus)
+    match selected(s.home) {
+        .Some(card) => if in_shows && card.kind == "Episode" {
+            let series = card.series.clone()
+            open_show(mut s, series, move card)
+        } else {
+            open_card(mut s, move card)
+        }
+        .None => {}
+    }
+}
+
+fn resume_grid(mut s: State) {
+    if s.grid.broken { request_more(mut s) }
+}
+
+fn press_grid(mut s: State) {
+    resume_grid(mut s)
+    if s.grid.choosing {
+        if take_choice(mut s.grid) { refresh_grid(mut s) }
+    } else if s.grid.on_bar {
+        if s.grid.facets_broken && (s.grid.button == BUTTON_GENRE || s.grid.button == BUTTON_DECADE) { request_facets(mut s) }
+        if press_bar(mut s.grid) { refresh_grid(mut s) }
+    } else if s.grid.cursor < s.grid.cards.len() {
+        let card = s.grid.cards[s.grid.cursor].clone()
+        s.origin = "grid"
+        open_card(mut s, move card)
+    }
+}
+
+fn select(mut s: State) {
+    match top_page(s) {
+        .None => select_home(mut s)
+        .Some(page) => match page {
+            .Grid => press_grid(mut s)
+            .Search => if s.search.on_results {
+                if s.search.cursor < s.search.cards.len() {
+                    let card = s.search.cards[s.search.cursor].clone()
+                    s.origin = "search"
+                    open_card(mut s, move card)
+                }
+            } else {
+                press_key(mut s.search)
+            }
+            .Series => {
+                if s.show.on_seasons {
+                    s.show.on_seasons = false
+                } else {
+                    let episodes = season_episodes(s.show)
+                    let column = episode_column(s.show)
+                    if column < episodes.len() { open_title(mut s, episodes[column].clone()) }
+                }
+            }
+            .Title => {
+                let from = if s.title.button == 0u64 { s.title.card.position } else { 0u64 }
+                start_playback(mut s, s.title.card.clone(), from)
+            }
+        }
+    }
+}
+
+fn move_focus(mut s: State, msg: Msg) {
+    let horizontal = msg == .Left || msg == .Right
+    let forward = msg == .Right || msg == .Down
+    match top_page(s) {
+        .None => if horizontal { step_column(mut s.home, forward) } else { step_row(mut s.home, forward) }
+        .Some(page) => match page {
+            .Grid => {
+                resume_grid(mut s)
+                if horizontal { step_grid_column(mut s.grid, forward) } else { step_grid_row(mut s.grid, forward) }
+                if !s.grid.on_bar && needs_more(s.grid) { request_more(mut s) }
+            }
+            .Series => if horizontal { step_show_column(mut s.show, forward) } else { step_show_row(mut s.show, forward) }
+            .Search => step_search(mut s.search, forward, horizontal)
+            .Title => if horizontal {
+                if forward && s.title.button + 1u64 < buttons(s.lang, s.title.card).len() { s.title.button += 1u64 }
+                if !forward && s.title.button > 0u64 { s.title.button -= 1u64 }
+            }
+        }
+    }
+}
+
+fn back(mut s: State) -> bool {
+    if s.pages.len() == 0u64 { return false }
+    let kept: Vec<Page> = Vec.new()
+    let i = 0u64
+    while i + 1u64 < s.pages.len() {
+        kept.push(s.pages[i])
+        i += 1u64
+    }
+    s.pages = move kept
+    true
+}
+
+fn reload(mut s: State) {
+    load_home(mut s)
+    let i = 0u64
+    while i < s.pages.len() {
+        match s.pages[i] {
+            .Grid => {
+                if s.grid.broken || !s.grid.loaded { request_more(mut s) }
+                if s.grid.genres.len() == 0u64 && s.grid.decades.len() == 0u64 { request_facets(mut s) }
+            }
+            .Search => if query(s.search) != "" && !current_results(s.search) { ask_search(mut s) }
+            _ => {}
+        }
+        i += 1u64
+    }
+    match top_page(s) {
+        .Some(page) => match page {
+            .Grid => {}
+            .Title => s.outbox.push(.Item { token: s.token.clone(), id: s.title.card.id.clone() })
+            .Series => s.outbox.push(.Episodes { token: s.token.clone(), series: s.show.card.id.clone() })
+            .Search => {}
+        }
+        .None => {}
+    }
+}
+
+fn wanted_now(s: State) -> Vec<Want> {
+    match top_page(s) {
+        .None => wanted(s.home)
+        .Some(page) => match page {
+            .Grid => wanted_grid(s.grid)
+            .Title => wanted_title(s.title)
+            .Series => wanted_show(s.show)
+            .Search => wanted_search(s.search)
+        }
+    }
+}
+
+fn next_pictures(mut s: State) -> Vec<Want> {
+    let orders: Vec<Want> = Vec.new()
+    if s.screen != .Home { return orders }
+    let wants = wanted_now(s)
+    let i = 0u64
+    while i < wants.len() {
+        let key = wants[i].key.clone()
+        let held = if wants[i].width == BACKDROP_WIDTH.to_u32() { touch(mut s.backdrops, key) } else { touch(mut s.cards, key) }
+        if !held && !holds(s.pending, key) && !holds(s.failed, key) && s.pending.len() < PICTURES_IN_FLIGHT {
+            s.pending.push(key)
+            orders.push(wants[i].clone())
+        }
+        i += 1u64
+    }
+    orders
+}
+
+fn retry_tick(mut s: State) {
+    if !s.busy && s.waiting == 0u64 { retry(mut s) }
+}
+
+fn retry(mut s: State) {
+    if s.screen == .Home {
+        s.offline = false
+        send_again(mut s)
+        reload(mut s)
+    } else if s.screen == .Code {
+        let secret = s.secret.clone()
+        send(mut s, .CheckCode { secret: move secret })
+    } else if s.token == "" {
+        send(mut s, .Initiate)
+    } else {
+        let token = s.token.clone()
+        send(mut s, .Me { token: move token })
+    }
+}
+
+fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Poll => {
+            let secret = s.secret.clone()
+            if !s.busy { send(mut s, .CheckCode { secret: move secret }) }
+        }
+        .Retry => retry_tick(mut s)
+        .Wake => {}
+        .Progress => report(mut s, .Progress)
+        .HideOverlay => hide_overlay(mut s)
+        .Left => if !s.playing { steer(mut s, .Left) }
+        .Right => if !s.playing { steer(mut s, .Right) }
+        .Up => if !s.playing { steer(mut s, .Up) }
+        .Down => if !s.playing { steer(mut s, .Down) }
+        .Select => if s.screen == .Home && !s.playing {
+            s.notice = ""
+            press_ok(mut s)
+        }
+        .Release => if s.screen == .Home && !s.playing { release_ok(mut s) }
+        .Held => hold_options(mut s)
+        .Typed => ask_search(mut s)
+        .Options => if s.screen == .Home && !s.playing { toggle_options(mut s) }
+        .Back => { let _ = go_back(mut s) }
+        .Leave => if go_back(mut s) { cmds.quit() }
+    }
+}
+
+fn steer(mut s: State, msg: Msg) {
+    s.holding = 0u64
+    if !s.options {
+        move_focus(mut s, msg)
+        return
+    }
+    if msg == .Up { s.option = OPTIONS_OPEN }
+    if msg == .Down { s.option = OPTIONS_REMOVE }
+}
+
+fn go_back(mut s: State) -> bool {
+    s.holding = 0u64
+    if s.options {
+        s.options = false
+        return false
+    }
+    if s.playing {
+        stop_playback(mut s)
+        return false
+    }
+    s.notice = ""
+    match top_page(s) {
+        .Some(page) => if page == .Grid && s.grid.choosing {
+            s.grid.choosing = false
+            return false
+        }
+        .None => {}
+    }
+    !back(mut s)
+}

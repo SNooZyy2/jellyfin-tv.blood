@@ -1,0 +1,40 @@
+namespace hemogoblin
+
+struct Picture {
+    item: str = ""
+    kind: str = "Primary"
+    tag: str = ""
+}
+
+struct Card {
+    id: str
+    title: str
+    episode_name: str = ""
+    detail: str = ""
+    facts: str = ""
+    overview: str = ""
+    tagline: str = ""
+    critic: Option<u32> = .None
+    collection: str = ""
+    started: bool = false
+    progress: f32 = 0.0
+    wide: Picture = Picture {}
+    poster: Picture = Picture {}
+    backdrop: Picture = Picture {}
+    kind: str = ""
+    series: str = ""
+    season: str = ""
+    season_number: u32 = 0u32
+    number: u32 = 0u32
+    position: u64 = 0u64
+    runtime: u64 = 0u64
+    played: bool = false
+    duration: str = ""
+}
+
+struct Want {
+    key: str
+    picture: Picture
+    width: u32
+    height: u32
+}

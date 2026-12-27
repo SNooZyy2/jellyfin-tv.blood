@@ -1,0 +1,121 @@
+namespace hemogoblin
+
+test "the grid moves by rows and ends at the last entry" {
+    let g = Grid {}
+    append_grid(mut g, 0u64, 30u64, sample(10u64))
+    step_grid_row(mut g, true)
+    assert g.cursor == 7u64
+    step_grid_row(mut g, true)
+    assert g.cursor == 7u64
+    step_grid_column(mut g, true)
+    step_grid_column(mut g, true)
+    step_grid_column(mut g, true)
+    assert g.cursor == 9u64
+    step_grid_row(mut g, false)
+    assert g.cursor == 2u64
+    step_grid_row(mut g, true)
+    assert g.cursor == 9u64
+}
+
+test "the grid asks for the next batch before the end" {
+    let g = Grid {}
+    append_grid(mut g, 0u64, 130u64, sample(60u64))
+    assert !needs_more(g)
+    g.cursor = 40u64
+    assert needs_more(g)
+    append_grid(mut g, 7u64, 130u64, sample(1u64))
+    assert g.cards.len() == 60u64
+}
+
+test "a series opens at the first episode not seen yet" {
+    let cards: Vec<Card> = Vec.new()
+    for i in 0u64..6u64 {
+        let season = if i < 3u64 { 1u32 } else { 2u32 }
+        cards.push(Card { id: "$i", title: "t", season: "Season $season", season_number: season, played: i < 4u64 })
+    }
+    let show = Show { card: Card { id: "s", title: "t" } }
+    place_episodes(mut show, move cards)
+    assert show.seasons.len() == 2u64
+    assert show.season == 1u64
+    assert episode_column(show) == 1u64
+    step_show_row(mut show, false)
+    step_show_column(mut show, false)
+    assert show.season == 0u64
+    assert season_episodes(show).len() == 3u64
+}
+
+test "a started title offers to continue" {
+    let card = Card { id: "a", title: "t" }
+    assert buttons(.English, card).len() == 1u64
+    card.position = 50230000000u64
+    assert buttons(.English, card)[0u64] == "Resume from 1:23:43"
+    assert clock(650000000u64) == "0:01:05"
+}
+
+test "a film card names year, runtime, age rating and score" {
+    let json = "{\"Id\":\"a\",\"Name\":\"Film\",\"Type\":\"Movie\",\"ProductionYear\":2001,\"RunTimeTicks\":61200000000,\"OfficialRating\":\"FSK-12\",\"CommunityRating\":7.4,\"UserData\":{\"Played\":true,\"PlaybackPositionTicks\":5}}"
+    try {
+        let card = card_of(.English, std.json.decode<ItemReply>(json)?)
+        assert card.facts == "2001  ·  1 h 42 min  ·  FSK-12  ·  Rating 7.4"
+        assert card.played
+        assert card.position == 5u64
+    } catch {
+        std.json.Bad { .. } => assert false
+    }
+}
+
+test "the menu sits above the first row" {
+    let h = new_home()
+    fill_row(mut h, ROW_MOVIES, sample(2u64))
+    step_row(mut h, false)
+    assert h.on_menu
+    step_column(mut h, true)
+    assert h.menu == 1u64
+    step_row(mut h, true)
+    assert !h.on_menu
+}
+
+fn pill_widths(values: [f32]) -> Vec<f32> {
+    let out: Vec<f32> = Vec.new()
+    let i = 0u64
+    while i < values.len() {
+        out.push(values[i])
+        i += 1u64
+    }
+    out
+}
+
+fn even_widths(count: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.new()
+    let i = 0u64
+    while i < count {
+        out.push(200.0)
+        i += 1u64
+    }
+    out
+}
+
+test "seasons that all fit are never shifted" {
+    assert season_shift(pill_widths([200.0, 200.0, 200.0]), 0u64) == 0.0
+    assert season_shift(pill_widths([200.0, 200.0, 200.0]), 2u64) == 0.0
+    assert season_shift(pill_widths([]), 0u64) == 0.0
+}
+
+test "many seasons start unshifted, move with the choice and end at the margin" {
+    assert season_shift(even_widths(20u64), 0u64) == 0.0
+    assert season_shift(even_widths(20u64), 9u64) == 488.0
+    assert season_shift(even_widths(20u64), 18u64) == 2504.0
+    assert season_shift(even_widths(20u64), 19u64) == 2680.0
+}
+
+test "season buttons of different width are measured one by one" {
+    let widths = pill_widths([200.0, 1000.0, 300.0, 600.0, 200.0])
+    assert season_shift(widths, 2u64) == 0.0
+    assert season_shift(widths, 3u64) == 444.0
+    assert season_shift(widths, 4u64) == 620.0
+}
+
+test "a season wider than the screen keeps its beginning in view" {
+    assert season_shift(pill_widths([3000.0]), 0u64) == 0.0
+    assert season_shift(pill_widths([200.0, 2000.0, 200.0]), 1u64) == 224.0
+}

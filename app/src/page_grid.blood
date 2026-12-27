@@ -1,0 +1,114 @@
+namespace hemogoblin
+
+fn draw_grid(s: State, mut v: ui.View<Msg>) {
+    let ground = v.style(ui.Style { bg: .Some(color(GROUND)) })
+    v.stack("grid", ui.Box { w: .Fill, h: .Fill, style: ground }) { mut v =>
+        if s.grid.choosing {
+            draw_choices(s, mut v)
+        } else {
+            draw_grid_head(s, mut v)
+            draw_filter_bar(s, mut v)
+            draw_grid_rows(s, mut v)
+        }
+        if s.offline { draw_offline(s, mut v) }
+    }
+}
+
+fn draw_grid_head(s: State, mut v: ui.View<Msg>) {
+    let at = open_at(mut v, "grid-head", PAGE_MARGIN, GRID_HEAD_TOP)
+    line(mut v, "grid-title", s.grid.title.clone(), ui.Font.sized(HEADLINE_SIZE, FONT_STRONG), INK)
+    v.end(move at)
+    let font = ui.Font.sized(FACTS_SIZE, FONT_REGULAR)
+    let text = if s.grid.cursor < s.grid.cards.len() {
+        let card = s.grid.cards[s.grid.cursor].clone()
+        joined(card.title.clone(), card.detail.clone())
+    } else if s.grid.loaded {
+        empty_grid(s.lang, filtered(s.grid))
+    } else if s.grid.broken && !s.offline {
+        grid_failed(s.lang)
+    } else {
+        loading_label(s.lang)
+    }
+    let under = open_at(mut v, "grid-under", PAGE_MARGIN, GRID_SELECTED_TOP)
+    line(mut v, "grid-selected", fit(mut v, text, font, ROW_SPAN), font, SOFT_INK)
+    v.end(move under)
+    if s.grid.total > 0u64 {
+        let count = open_at(mut v, "grid-count", GRID_COUNT_LEFT, GRID_HEAD_TOP + 16.0)
+        let box = v.open_col("count", ui.Box { w: .Fixed(SCREEN_WIDTH - PAGE_MARGIN - GRID_COUNT_LEFT), align: .End })
+        line(mut v, "count-text", count_of(s.lang, s.grid.cursor + 1u64, s.grid.total), font, SOFT_INK)
+        v.end(move box)
+        v.end(move count)
+    }
+}
+
+fn draw_grid_rows(s: State, mut v: ui.View<Msg>) {
+    let clip = v.style(ui.Style { clip_children: true })
+    let at = open_at(mut v, "grid-at", 0.0, GRID_TOP)
+    let area = v.open_stack("grid-rows", ui.Box { w: .Fixed(v.width()), h: .Fixed(v.height() - GRID_TOP), style: clip })
+    let pitch = POSTER_HEIGHT + GRID_ROW_GAP
+    let row = s.grid.cursor / GRID_COLUMNS
+    let anchor = if row > 0u64 { row - 1u64 } else { 0u64 }
+    let scroll = v.spring("grid-scroll", anchor.to_f32() * pitch, ui.motion.SWIFT)
+    let first = (scroll / pitch).to_u64()
+    let index = first * GRID_COLUMNS
+    while index < s.grid.cards.len() && index < (first + 4u64) * GRID_COLUMNS {
+        if index != s.grid.cursor || s.grid.on_bar { draw_grid_card(s, mut v, index, scroll) }
+        index += 1u64
+    }
+    if !s.grid.on_bar && s.grid.cursor < s.grid.cards.len() { draw_grid_card(s, mut v, s.grid.cursor, scroll) }
+    v.end(move area)
+    v.end(move at)
+}
+
+fn draw_grid_card(s: State, mut v: ui.View<Msg>, index: u64, scroll: f32) {
+    let pitch = POSTER_HEIGHT + GRID_ROW_GAP
+    let y = (index / GRID_COLUMNS).to_f32() * pitch - scroll + GRID_HEADROOM
+    if y < 0.0 { return }
+    let x = PAGE_MARGIN + (index % GRID_COLUMNS).to_f32() * (POSTER_WIDTH + CARD_GAP)
+    let card = s.grid.cards[index].clone()
+    draw_tile(s, mut v, card, false, "grid-${card.id}", x, y, index == s.grid.cursor && !s.grid.on_bar)
+}
+
+fn draw_filter_bar(s: State, mut v: ui.View<Msg>) {
+    let x = PAGE_MARGIN - FILTER_PADDING
+    let font = ui.Font.sized(ROW_TITLE_SIZE, FONT_STRONG)
+    let genre = fit(mut v, s.grid.genre, font, GENRE_WIDTH)
+    let button = 0u64
+    while button < bar_length(s.grid) {
+        let selected = s.grid.on_bar && s.grid.button == button
+        let applied = (button == BUTTON_SORT && s.grid.sort != SORT_TITLE) || (button == BUTTON_GENRE && s.grid.genre != "") || (button == BUTTON_DECADE && s.grid.decade != 0u64) || (button == BUTTON_UNPLAYED && s.grid.unplayed)
+        let label = button_label(s.grid, button, genre)
+        let width = v.measure_text(label, font) + 2.0 * FILTER_PADDING
+        draw_button(mut v, "filter-${button}", label, x, FILTER_TOP, width, selected, applied)
+        x += width + FILTER_GAP
+        button += 1u64
+    }
+}
+
+fn draw_choices(s: State, mut v: ui.View<Msg>) {
+    let name = if s.grid.button == BUTTON_SORT { sort_label(s.lang) } else if s.grid.button == BUTTON_GENRE { genre_label() } else { decade_label(s.lang) }
+    let at = open_at(mut v, "choices-head", PAGE_MARGIN, GRID_HEAD_TOP)
+    line(mut v, "choices-title", "${s.grid.title} · ${name}", ui.Font.sized(HEADLINE_SIZE, FONT_STRONG), INK)
+    v.end(move at)
+    let rows = choices(s.grid)
+    let current = current_choice(s.grid)
+    let first = if s.grid.choice >= CHOICE_ROWS { s.grid.choice + 1u64 - CHOICE_ROWS } else { 0u64 }
+    let font = ui.Font.sized(ROW_TITLE_SIZE, FONT_STRONG)
+    let shown = 0u64
+    while shown < CHOICE_ROWS && first + shown < rows.len() {
+        let index = first + shown
+        let entry = fit(mut v, rows[index], font, OPTIONS_WIDTH)
+        let text = if index == current { "✓  ${entry}" } else { entry }
+        let y = CHOICE_TOP + shown.to_f32() * CHOICE_PITCH
+        let _ = draw_pill(mut v, "choice-${index}", text, PAGE_MARGIN - PILL_PADDING, y, index == s.grid.choice, false)
+        shown += 1u64
+    }
+    if first > 0u64 { draw_arrow(mut v, "choices-up", "▲", CHOICE_TOP - 40.0) }
+    if first + shown < rows.len() { draw_arrow(mut v, "choices-down", "▼", CHOICE_TOP + CHOICE_ROWS.to_f32() * CHOICE_PITCH) }
+}
+
+fn draw_arrow(mut v: ui.View<Msg>, key: str, text: str, y: f32) {
+    let at = open_at(mut v, key, PAGE_MARGIN, y)
+    line(mut v, "arrow", text.clone(), ui.Font.sized(DETAIL_SIZE, FONT_REGULAR), SOFT_INK)
+    v.end(move at)
+}

@@ -1,0 +1,147 @@
+namespace hemogoblin
+
+@derive(Copy, Eq) enum Lang { English, German }
+
+fn language_of(value: str) -> Lang {
+    if std.text.lower(value) == "de" { Lang.German } else { Lang.English }
+}
+
+fn pick(lang: Lang, english: str, german: str) -> str {
+    match lang {
+        .English => english.clone()
+        .German => german.clone()
+    }
+}
+
+fn device_name(lang: Lang) -> str { pick(lang, "TV", "Fernseher") }
+
+fn movies_label(lang: Lang) -> str { pick(lang, "Movies", "Filme") }
+fn shows_label(lang: Lang) -> str { pick(lang, "Shows", "Serien") }
+fn search_label(lang: Lang) -> str { pick(lang, "Search", "Suche") }
+
+fn resume_row_title(lang: Lang) -> str { pick(lang, "Continue watching", "Weiterschauen") }
+fn next_row_title(lang: Lang) -> str { pick(lang, "Next up", "Nächste Folgen") }
+fn rated_row_title(lang: Lang) -> str { pick(lang, "Highly rated and unwatched", "Hoch bewertet und noch nicht gesehen") }
+fn new_movies_row_title(lang: Lang) -> str { pick(lang, "Recently added movies", "Neu hinzugefügte Filme") }
+fn new_shows_row_title(lang: Lang) -> str { pick(lang, "Recently added shows", "Neu hinzugefügte Serien") }
+
+fn because_watched(lang: Lang, baseline: str) -> str { pick(lang, "Because you watched “${baseline}”", "Weil ihr „${baseline}“ gesehen habt") }
+fn because_liked(lang: Lang, baseline: str) -> str { pick(lang, "Because you liked “${baseline}”", "Weil euch „${baseline}“ gefällt") }
+fn more_from(lang: Lang, baseline: str) -> str { pick(lang, "More from ${baseline}", "Mehr von ${baseline}") }
+fn more_with(lang: Lang, baseline: str) -> str { pick(lang, "More with ${baseline}", "Mehr mit ${baseline}") }
+
+fn theme_title(lang: Lang, index: u64) -> str {
+    let english = ["Neo-noir", "Based on a true story", "Martial arts", "Time travel", "Dystopian futures", "Coming of age", "Gangsters", "Dark comedy", "Spies", "Space adventures", "Psychological thrillers", "Whodunit", "Lives worth telling", "Survival", "In black and white", "Robots"]
+    let german = ["Neo-Noir", "Nach wahren Begebenheiten", "Martial Arts", "Zeitreisen", "Düstere Zukunft", "Erwachsen werden", "Gangster", "Schwarzer Humor", "Spione", "Weltraumabenteuer", "Psychothriller", "Wer war es?", "Bewegte Leben", "Ums Überleben", "In Schwarz-Weiß", "Roboter"]
+    pick(lang, english[index], german[index])
+}
+
+fn open_label(lang: Lang) -> str { pick(lang, "Open", "Öffnen") }
+fn remove_from_resume(lang: Lang) -> str { pick(lang, "Remove from “Continue watching”", "Aus „Weiterschauen“ entfernen") }
+fn remove_from_next(lang: Lang) -> str { pick(lang, "Remove from “Next up”", "Aus „Nächste Folgen“ entfernen") }
+
+fn play_label(lang: Lang) -> str { pick(lang, "Play", "Abspielen") }
+fn resume_from(lang: Lang, at: str) -> str { pick(lang, "Resume from ${at}", "Fortsetzen ab ${at}") }
+fn start_over(lang: Lang) -> str { pick(lang, "Start over", "Von vorn") }
+
+fn duration(lang: Lang, minutes: u64) -> str {
+    if minutes == 0u64 { return "" }
+    let hours = minutes / 60u64
+    let rest = minutes % 60u64
+    if hours > 0u64 {
+        pick(lang, "${hours} h ${rest} min", "${hours} Std. ${rest} Min.")
+    } else {
+        pick(lang, "${rest} min", "${rest} Min.")
+    }
+}
+
+fn rating_text(lang: Lang, tenths: u64) -> str {
+    let whole = tenths / 10u64
+    let part = tenths % 10u64
+    pick(lang, "Rating ${whole}.${part}", "Bewertung ${whole},${part}")
+}
+
+fn critic_text(lang: Lang, percent: u32) -> str { pick(lang, "Critics ${percent}%", "Kritiker ${percent} %") }
+
+fn waiting_for_titles(lang: Lang, loaded: bool) -> str {
+    if loaded { pick(lang, "Jellyfin has no titles yet.", "Jellyfin hat noch keine Titel.") } else { loading_label(lang) }
+}
+
+fn loading_label(lang: Lang) -> str { pick(lang, "Loading …", "Wird geladen …") }
+fn connecting_label(lang: Lang) -> str { pick(lang, "Connecting to Jellyfin …", "Verbindung mit Jellyfin …") }
+fn no_answer(lang: Lang) -> str { pick(lang, "Jellyfin is not responding.", "Jellyfin antwortet nicht.") }
+fn keeps_trying(lang: Lang, server: str) -> str { pick(lang, "Hemogoblin keeps trying: ${server}", "Hemogoblin versucht es weiter: ${server}") }
+fn offline_notice(lang: Lang) -> str { pick(lang, "Jellyfin is not responding. Hemogoblin keeps trying.", "Jellyfin antwortet nicht. Hemogoblin versucht es weiter.") }
+fn enter_code(lang: Lang) -> str { pick(lang, "Enter this code in Jellyfin under Quick Connect.", "Gib diesen Code in Jellyfin unter Quick Connect ein.") }
+
+fn start_failed(lang: Lang) -> str { pick(lang, "Playback could not be started.", "Die Wiedergabe ließ sich nicht starten.") }
+fn playback_interrupted(lang: Lang) -> str { pick(lang, "Playback was interrupted.", "Die Wiedergabe wurde unterbrochen.") }
+fn title_gone(lang: Lang) -> str { pick(lang, "This title is no longer available.", "Der Titel ist nicht mehr vorhanden.") }
+fn removal_failed_notice(lang: Lang) -> str { pick(lang, "Removing it failed.", "Das Entfernen ist fehlgeschlagen.") }
+
+fn space_key(lang: Lang) -> str { pick(lang, "Space", "Leerzeichen") }
+fn delete_key(lang: Lang) -> str { pick(lang, "Delete", "Löschen") }
+fn clear_key(lang: Lang) -> str { pick(lang, "Clear all", "Alles löschen") }
+
+fn type_more(lang: Lang) -> str { pick(lang, "Type at least two characters.", "Tippe mindestens zwei Zeichen.") }
+fn search_failed(lang: Lang) -> str { pick(lang, "The search failed.", "Die Suche ist fehlgeschlagen.") }
+fn searching_label(lang: Lang) -> str { pick(lang, "Searching …", "Sucht …") }
+fn nothing_found(lang: Lang) -> str { pick(lang, "Nothing found.", "Nichts gefunden.") }
+
+fn empty_grid(lang: Lang, filtered: bool) -> str {
+    if filtered { pick(lang, "No titles match these filters.", "Keine Titel mit diesem Filter.") } else { pick(lang, "No titles.", "Keine Titel.") }
+}
+
+fn grid_failed(lang: Lang) -> str { pick(lang, "Loading failed. Press OK to try again.", "Laden fehlgeschlagen. OK versucht es erneut.") }
+fn count_of(lang: Lang, at: u64, total: u64) -> str { pick(lang, "${at} of ${total}", "${at} von ${total}") }
+
+fn sort_names(lang: Lang) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    out.push(pick(lang, "Title", "Titel"))
+    out.push(pick(lang, "Recently added", "Neu hinzugefügt"))
+    out.push(pick(lang, "Release year", "Erscheinungsjahr"))
+    out.push(pick(lang, "Rating", "Bewertung"))
+    out
+}
+
+fn sort_label(lang: Lang) -> str { pick(lang, "Sort", "Sortierung") }
+fn genre_label() -> str { "Genre" }
+fn decade_label(lang: Lang) -> str { pick(lang, "Decade", "Jahrzehnt") }
+fn all_label(lang: Lang) -> str { pick(lang, "All", "Alle") }
+fn decade_name(lang: Lang, decade: u64) -> str { pick(lang, "${decade}s", "${decade}er") }
+
+fn unwatched_label(lang: Lang, on: bool) -> str {
+    if on { pick(lang, "Unwatched: Yes", "Ungesehen: Ja") } else { pick(lang, "Unwatched: No", "Ungesehen: Nein") }
+}
+
+fn reset_label(lang: Lang) -> str { pick(lang, "Reset", "Zurücksetzen") }
+
+fn original_quality() -> str { "Original" }
+fn subtitles_off(lang: Lang) -> str { pick(lang, "Off", "Aus") }
+fn audio_heading(lang: Lang) -> str { pick(lang, "Audio", "Ton") }
+fn subtitles_heading(lang: Lang) -> str { pick(lang, "Subtitles", "Untertitel") }
+fn quality_heading(lang: Lang) -> str { pick(lang, "Quality", "Qualität") }
+
+fn language_name(lang: Lang, code: str) -> str {
+    if code == "de" { return pick(lang, "German", "Deutsch") }
+    if code == "en" { return pick(lang, "English", "Englisch") }
+    if code == "fr" { return pick(lang, "French", "Französisch") }
+    if code == "es" { return pick(lang, "Spanish", "Spanisch") }
+    if code == "it" { return pick(lang, "Italian", "Italienisch") }
+    if code == "ja" { return pick(lang, "Japanese", "Japanisch") }
+    if code == "nl" { return pick(lang, "Dutch", "Niederländisch") }
+    if code == "sv" { return pick(lang, "Swedish", "Schwedisch") }
+    if code == "pl" { return pick(lang, "Polish", "Polnisch") }
+    if code == "pt" { return pick(lang, "Portuguese", "Portugiesisch") }
+    if code == "da" { return pick(lang, "Danish", "Dänisch") }
+    if code == "tr" { return pick(lang, "Turkish", "Türkisch") }
+    if code == "ru" { return pick(lang, "Russian", "Russisch") }
+    if code == "no" { return pick(lang, "Norwegian", "Norwegisch") }
+    if code == "fi" { return pick(lang, "Finnish", "Finnisch") }
+    if code == "ko" { return pick(lang, "Korean", "Koreanisch") }
+    if code == "zh" { return pick(lang, "Chinese", "Chinesisch") }
+    ""
+}
+
+fn track_number(lang: Lang, id: u64) -> str { pick(lang, "Track ${id}", "Spur ${id}") }
+fn forced_mark(lang: Lang) -> str { pick(lang, " (forced)", " (erzwungen)") }

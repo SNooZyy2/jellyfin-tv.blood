@@ -1,0 +1,237 @@
+namespace hemogoblin
+
+@derive(std.Json) struct QuickConnectReply { Code: str, Secret: str, Authenticated: bool }
+@derive(std.Json) struct QuickConnectSecret { Secret: str }
+@derive(std.Json) struct UserReply { Name: str }
+@derive(std.Json) struct SessionReply { AccessToken: str, User: UserReply }
+@derive(std.Json) struct PositionBody { PlaybackPositionTicks: u64 }
+
+@derive(std.Json) struct FacetsReply { Genres: Option<Vec<str>>, Years: Option<Vec<u32>> }
+
+struct Jellyfin {
+    server: str
+    device: str
+    lang: Lang = Lang.English
+}
+
+const CONNECT_TIMEOUT: u64 = 3000u64
+const ANSWER_TIMEOUT: u64 = 10000u64
+const SUGGESTION_TIMEOUT: u64 = 30000u64
+const SUGGESTION_FIELDS: str = "fields=Overview,Taglines,ProviderIds"
+
+fn authorization(api: Jellyfin, token: str) -> str {
+    let value = "MediaBrowser Client=\"Hemogoblin\", Device=\"${device_name(api.lang)}\", DeviceId=\"${api.device}\", Version=\"0.1.0\""
+    if token != "" {
+        value.push(", Token=\"")
+        value.push(token)
+        value.push("\"")
+    }
+    value
+}
+
+fn prepare(api: Jellyfin, move request: http.ClientRequest, token: str) -> http.ClientRequest fails { http.InvalidHeader } {
+    prepare_within(api, move request, token, ANSWER_TIMEOUT)?
+}
+
+fn prepare_within(api: Jellyfin, move request: http.ClientRequest, token: str, wait: u64) -> http.ClientRequest fails { http.InvalidHeader } {
+    let limits = http.ClientTimeout { connect_ms: CONNECT_TIMEOUT, headers_ms: wait, total_ms: wait, idle_ms: wait }
+    request.with_timeout(limits).with_header("Authorization", authorization(api, token))?
+}
+
+fn perform(api: Jellyfin, move request: Request) -> Event needs { http.Client } {
+    let asked = request.clone()
+    try {
+        match move request {
+            .Me { token } => fetch_me(api, token)?
+            .Initiate => initiate(api)?
+            .CheckCode { secret } => check_code(api, secret)?
+            .Authenticate { secret } => authenticate(api, secret)?
+            .Libraries { token } => fetch_libraries(api, token)?
+            .Resume { token } => fetch_row(api, token, ROW_RESUME, "/UserItems/Resume?mediaTypes=Video&limit=20&fields=Overview,Taglines")?
+            .NextUp { token } => fetch_row(api, token, ROW_NEXT, "/Shows/NextUp?limit=20&enableResumable=false&fields=Overview")?
+            .SetPosition { token, id, .. } => clear_position(api, token, id)?
+            .Latest { token, row, library } => fetch_latest(api, token, row, library)?
+            .Because { token, library, stamp } => fetch_because(api, token, library, stamp)?
+            .Rated { token, stamp } => fetch_suggested(api, token, ROW_RATED, "/Items?recursive=true&includeItemTypes=Movie,Series&isPlayed=false&minCommunityRating=7.5&sortBy=Random&limit=60&${SUGGESTION_FIELDS}", stamp)?
+            .Themed { token, library, tag, stamp } => fetch_suggested(api, token, ROW_THEME, "/Items?parentId=${library}&recursive=true&includeItemTypes=Movie&isPlayed=false&minCommunityRating=6.5&tags=${encoded(tag)}&sortBy=Random&limit=40&${SUGGESTION_FIELDS}", stamp)?
+            .GridPage { token, library, kind, start, limit, terms, stamp } => fetch_grid(api, token, library, kind, start, limit, terms, stamp)?
+            .Facets { token, library, kind } => fetch_facets(api, token, library, kind)?
+            .Item { token, id } => fetch_item(api, token, id)?
+            .Search { token, query } => fetch_search(api, token, query)?
+            .Episodes { token, series } => fetch_episodes(api, token, series)?
+            .PlaybackInfo { token, item, quality, source, audio, burned } => fetch_playback(api, token, item, question(quality, source, audio, burned))?
+            .Playstate { token, kind, item, source, session, position, paused, transcoding } => {
+                let method = if transcoding { "Transcode" } else { "DirectPlay" }
+                let body = PlaystateBody { ItemId: item.clone(), MediaSourceId: source.clone(), PlaySessionId: session.clone(), PositionTicks: position, IsPaused: paused, CanSeek: true, PlayMethod: method.clone() }
+                send_playstate(api, token, kind, move body)?
+            }
+        }
+    } catch {
+        http.ClientError.Request { .. } => .Failed { asked: move asked, status: 0u16 }
+        http.ClientError.Response { status, .. } => .Failed { asked: move asked, status }
+        _ => .Failed { asked: move asked, status: 0u16 }
+    }
+}
+
+fn fetch_me(api: Jellyfin, token: str) -> Event needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let request = prepare(api, http.ClientRequest.get("${api.server}/Users/Me"), token)?
+    let reply = http.Client.execute(request)?
+    if reply.status == 401u16 { return .Unauthorized }
+    let user = reply.filter_status_ok()?.json<UserReply>()?
+    .SignedIn { name: user.Name.clone() }
+}
+
+fn initiate(api: Jellyfin) -> Event needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let request = prepare(api, http.ClientRequest.post("${api.server}/QuickConnect/Initiate"), "")?
+    let code = http.Client.execute(request)?.filter_status_ok()?.json<QuickConnectReply>()?
+    .Initiated { code: code.Code.clone(), secret: code.Secret.clone() }
+}
+
+fn check_code(api: Jellyfin, secret: str) -> Event needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let request = prepare(api, http.ClientRequest.get("${api.server}/QuickConnect/Connect?secret=${secret}"), "")?
+    let reply = http.Client.execute(request)?
+    if reply.status == 404u16 { return .CodeExpired }
+    let code = reply.filter_status_ok()?.json<QuickConnectReply>()?
+    if code.Authenticated { .CodeConfirmed } else { .CodePending }
+}
+
+fn authenticate(api: Jellyfin, secret: str) -> Event needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let body = QuickConnectSecret { Secret: secret.clone() }
+    let request = prepare(api, http.ClientRequest.post("${api.server}/Users/AuthenticateWithQuickConnect").with_json(body), "")?
+    let reply = http.Client.execute(request)?
+    if reply.status == 400u16 || reply.status == 401u16 { return .CodeExpired }
+    let session = reply.filter_status_ok()?.json<SessionReply>()?
+    .Authenticated { token: session.AccessToken.clone(), name: session.User.Name.clone() }
+}
+
+fn fetch(api: Jellyfin, token: str, path: str) -> http.ClientResponse needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let request = prepare(api, http.ClientRequest.get("${api.server}${path}"), token)?
+    http.Client.execute(request)?
+}
+
+fn fetch_libraries(api: Jellyfin, token: str) -> Event needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let reply = fetch(api, token, "/UserViews")?
+    if reply.status == 401u16 { return .Unauthorized }
+    let views = reply.filter_status_ok()?.json<ItemsReply>()?
+    let movies = ""
+    let shows = ""
+    let i = 0u64
+    while i < views.Items.len() {
+        let kind = text_of(views.Items[i].CollectionType.clone())
+        if kind == "movies" && movies == "" { movies = views.Items[i].Id.clone() }
+        if kind == "tvshows" && shows == "" { shows = views.Items[i].Id.clone() }
+        i += 1u64
+    }
+    .Libraries { movies, shows }
+}
+
+fn fetch_row(api: Jellyfin, token: str, row: u64, path: str) -> Event needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let reply = fetch(api, token, path)?
+    if reply.status == 401u16 { return .Unauthorized }
+    let items = reply.filter_status_ok()?.json<ItemsReply>()?
+    .RowLoaded { row, cards: cards_of(api.lang, items.Items) }
+}
+
+fn clear_position(api: Jellyfin, token: str, id: str) -> Event needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let body = PositionBody { PlaybackPositionTicks: 0u64 }
+    let request = prepare(api, http.ClientRequest.post("${api.server}/UserItems/${id}/UserData").with_json(body), token)?
+    let reply = http.Client.execute(request)?
+    if reply.status == 401u16 { return .Unauthorized }
+    let _ = reply.filter_status_ok()?
+    .Reported
+}
+
+fn fetch_latest(api: Jellyfin, token: str, row: u64, library: str) -> Event needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let fields = if row == ROW_MOVIES { "Overview,Taglines" } else { "Overview" }
+    let reply = fetch(api, token, "/Items/Latest?parentId=${library}&limit=20&fields=${fields}")?
+    if reply.status == 401u16 { return .Unauthorized }
+    let items = reply.filter_status_ok()?.json<Vec<ItemReply>>()?
+    .RowLoaded { row, cards: cards_of(api.lang, items) }
+}
+
+fn suggest(api: Jellyfin, token: str, path: str) -> http.ClientResponse needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let request = prepare_within(api, http.ClientRequest.get("${api.server}${path}"), token, SUGGESTION_TIMEOUT)?
+    http.Client.execute(request)?
+}
+
+fn fetch_because(api: Jellyfin, token: str, library: str, stamp: u64) -> Event needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let reply = suggest(api, token, "/Movies/Recommendations?parentId=${library}&categoryLimit=12&itemLimit=20&${SUGGESTION_FIELDS}")?
+    let found = reply.filter_status_ok()?.json<Vec<RecommendationReply>>()?
+    let categories: Vec<Category> = Vec.new()
+    let i = 0u64
+    while i < found.len() {
+        categories.push(Category { kind: found[i].RecommendationType.clone(), baseline: text_of(found[i].BaselineItemName.clone()), cards: cards_of(api.lang, found[i].Items) })
+        i += 1u64
+    }
+    .Suggested { row: ROW_BECAUSE, stamp, categories: move categories }
+}
+
+fn fetch_suggested(api: Jellyfin, token: str, row: u64, path: str, stamp: u64) -> Event needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let reply = suggest(api, token, path)?
+    let items = reply.filter_status_ok()?.json<ItemsReply>()?
+    let categories: Vec<Category> = Vec.new()
+    categories.push(Category { cards: cards_of(api.lang, items.Items) })
+    .Suggested { row, stamp, categories: move categories }
+}
+
+fn fetch_facets(api: Jellyfin, token: str, library: str, kind: str) -> Event needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let reply = fetch(api, token, "/Items/Filters?parentId=${library}&includeItemTypes=${kind}")?
+    if reply.status == 401u16 { return .Unauthorized }
+    let found = reply.filter_status_ok()?.json<FacetsReply>()?
+    let genres: Vec<str> = found.Genres.clone() ?? Vec.new()
+    let years: Vec<u32> = found.Years.clone() ?? Vec.new()
+    .Faceted { library: library.clone(), genres: move genres, years: move years }
+}
+
+fn fetch_grid(api: Jellyfin, token: str, library: str, kind: str, start: u64, limit: u64, terms: str, stamp: u64) -> Event needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let path = "/Items?parentId=${library}&includeItemTypes=${kind}&recursive=true&startIndex=${start}&limit=${limit}&fields=Overview${terms}"
+    let reply = fetch(api, token, path)?
+    if reply.status == 401u16 { return .Unauthorized }
+    let items = reply.filter_status_ok()?.json<ItemsReply>()?
+    let cards = cards_of(api.lang, items.Items)
+    let total = match items.TotalRecordCount {
+        .Some(count) => count
+        .None => start + cards.len()
+    }
+    .GridLoaded { stamp, start, total, cards: move cards }
+}
+
+fn fetch_search(api: Jellyfin, token: str, query: str) -> Event needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let path = "/Items?searchTerm=${encoded(query)}&recursive=true&includeItemTypes=Movie,Series&limit=${SEARCH_LIMIT}&fields=Overview"
+    let reply = fetch(api, token, path)?
+    if reply.status == 401u16 { return .Unauthorized }
+    let items = reply.filter_status_ok()?.json<ItemsReply>()?
+    .Found { query: query.clone(), cards: cards_of(api.lang, items.Items) }
+}
+
+fn fetch_item(api: Jellyfin, token: str, id: str) -> Event needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let reply = fetch(api, token, "/Items/${id}")?
+    if reply.status == 401u16 { return .Unauthorized }
+    let item = reply.filter_status_ok()?.json<ItemReply>()?
+    .ItemLoaded { card: card_of(api.lang, item) }
+}
+
+fn fetch_episodes(api: Jellyfin, token: str, series: str) -> Event needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let reply = fetch(api, token, "/Shows/${series}/Episodes?fields=Overview")?
+    if reply.status == 401u16 { return .Unauthorized }
+    let items = reply.filter_status_ok()?.json<ItemsReply>()?
+    .EpisodesLoaded { series: series.clone(), cards: cards_of(api.lang, items.Items) }
+}
+
+fn fetch_picture(api: Jellyfin, move order: Order) -> Event needs { http.Client } {
+    let key = order.want.key.clone()
+    let picture = order.want.picture.clone()
+    let path = "/Items/${picture.item}/Images/${picture.kind}?fillWidth=${order.want.width}&fillHeight=${order.want.height}&quality=90&format=Jpg&tag=${picture.tag}"
+    try {
+        let reply = fetch(api, order.token, path)?
+        if reply.status == 401u16 {
+            .Unauthorized
+        } else {
+            let ok = reply.filter_status_ok()?
+            let decoded = image.decode(ok.bytes(), image.Caps.default())?
+            .PictureReady { key: key.clone(), pixels: decoded.pixels.clone(), width: decoded.w, height: decoded.h }
+        }
+    } catch {
+        _ => .PictureFailed { key: key.clone() }
+    }
+}

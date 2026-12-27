@@ -1,0 +1,235 @@
+namespace hemogoblin
+
+fn draw_backdrop(s: State, picture: Picture, mut v: ui.View<Msg>) {
+    let key = picture_key(picture, BACKDROP_WIDTH.to_u32(), BACKDROP_HEIGHT.to_u32())
+    match find(s.backdrops, key) {
+        .Some(shown) => {
+            let at = open_at(mut v, "backdrop", BACKDROP_LEFT, 0.0)
+            v.image("backdrop-image", ui.Size { w: BACKDROP_WIDTH, h: BACKDROP_HEIGHT }, shown.id)
+            v.end(move at)
+        }
+        .None => return
+    }
+    let solid = color(GROUND)
+    let clear = ui.Color.with_alpha(color(GROUND), 0.0)
+    fade(mut v, "fade-left", BACKDROP_LEFT, 0.0, FADE_WIDTH, BACKDROP_HEIGHT, solid, clear, false)
+    fade(mut v, "fade-left-deep", BACKDROP_LEFT, 0.0, FADE_DEEP_WIDTH, BACKDROP_HEIGHT, solid, clear, false)
+    fade(mut v, "fade-bottom", BACKDROP_LEFT, FADE_TOP, BACKDROP_WIDTH, FADE_BOTTOM - FADE_TOP, clear, solid, true)
+    fade(mut v, "fade-bottom-deep", BACKDROP_LEFT, FADE_DEEP_TOP, BACKDROP_WIDTH, FADE_BOTTOM - FADE_DEEP_TOP, clear, solid, true)
+    let ground = v.style(ui.Style { bg: .Some(solid) })
+    let rest = open_at(mut v, "fade-rest", BACKDROP_LEFT, FADE_BOTTOM)
+    v.rect("fade-rest-fill", ui.Box { w: .Fixed(BACKDROP_WIDTH), h: .Fixed(BACKDROP_HEIGHT - FADE_BOTTOM), style: ground })
+    v.end(move rest)
+}
+
+fn fade(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, start: ui.Color, stop: ui.Color, vertical: bool) {
+    let style = v.style(ui.Style { gradient: .Some(ui.Gradient { from: start, to: stop, vertical }) })
+    let at = open_at(mut v, key, x, y)
+    v.rect("fill", ui.Box { w: .Fixed(w), h: .Fixed(h), style })
+    v.end(move at)
+}
+
+fn draw_titled(mut v: ui.View<Msg>, text: str, width: f32, limit: u64) {
+    let font = ui.Font.sized(NAME_SIZE, FONT_STRONG)
+    let names = wrap(mut v, text, font, width, limit)
+    let title = v.open_col("name", ui.Box {})
+    let i = 0u64
+    while i < names.len() {
+        let row = v.open_col_ix(i, ui.Box { h: .Fixed(NAME_LEADING) })
+        line(mut v, "name-line", names[i].clone(), font, INK)
+        v.end(move row)
+        i += 1u64
+    }
+    v.end(move title)
+}
+
+fn draw_paragraph(mut v: ui.View<Msg>, key: str, text: str, width: f32, limit: u64, ink: u32) {
+    let font = ui.Font.sized(OVERVIEW_SIZE, FONT_REGULAR)
+    let lines = wrap(mut v, text, font, width, limit)
+    let paragraph = v.open_col(key, ui.Box { h: .Fixed(OVERVIEW_LEADING * limit.to_f32()) })
+    let i = 0u64
+    while i < lines.len() {
+        let row = v.open_col_ix(i, ui.Box { h: .Fixed(OVERVIEW_LEADING) })
+        line(mut v, "paragraph-line", lines[i].clone(), font, ink)
+        v.end(move row)
+        i += 1u64
+    }
+    v.end(move paragraph)
+}
+
+fn draw_header(mut v: ui.View<Msg>, card: Card, y: f32, width: f32, title_lines: u64, overview_lines: u64) {
+    let at = open_at(mut v, "header", PAGE_MARGIN, y)
+    let lines = v.open_col("header-lines", ui.Box { w: .Fixed(width), gap: 16.0 })
+    draw_titled(mut v, card.title, width, title_lines)
+    let font = ui.Font.sized(FACTS_SIZE, FONT_REGULAR)
+    line(mut v, "facts", fit(mut v, card.facts, font, width), font, SOFT_INK)
+    draw_paragraph(mut v, "overview", card.overview, width, overview_lines, INK)
+    v.end(move lines)
+    v.end(move at)
+}
+
+fn draw_tile(s: State, mut v: ui.View<Msg>, card: Card, wide: bool, name: str, x: f32, y: f32, selected: bool) {
+    let grown = v.spring("grow-${name}", if selected { 1.0 } else { 0.0 }, ui.motion.SWIFT)
+    let w = card_width(wide) * (1.0 + ZOOM * grown)
+    let h = card_height(wide) * (1.0 + ZOOM * grown)
+    let left = x - (w - card_width(wide)) / 2.0
+    let top = y - (h - card_height(wide)) / 2.0
+    if left + w <= 0.0 { return }
+    if selected {
+        let reach = RING_GAP + RING_WIDTH
+        let ring = v.style(ui.Style { border_w: RING_WIDTH, border: .Some(color(ACCENT)), radius: CARD_RADIUS + reach })
+        let around = open_shifted(mut v, "ring-${name}", left - reach, top - reach, w + 2.0 * reach)
+        v.rect("ring", ui.Box { w: .Fixed(w + 2.0 * reach), h: .Fixed(h + 2.0 * reach), style: ring })
+        v.end(move around)
+    }
+    let picture = if wide { card.wide.clone() } else { card.poster.clone() }
+    let key = picture_key(picture, enlarged(card_width(wide)), enlarged(card_height(wide)))
+    let frame = v.style(ui.Style { bg: .Some(color(PLACEHOLDER)), radius: CARD_RADIUS, clip_children: true })
+    let at = open_shifted(mut v, "card-${name}", left, top, w)
+    let inner = v.open_stack("frame", ui.Box { w: .Fixed(w), h: .Fixed(h), style: frame })
+    match find(s.cards, key) {
+        .Some(shown) => cover(mut v, shown, w, h)
+        .None => {
+            let missing = open_at(mut v, "missing", 16.0, 16.0)
+            let font = ui.Font.sized(DETAIL_SIZE, FONT_REGULAR)
+            line(mut v, "missing-name", fit(mut v, card.title, font, w - 32.0), font, SOFT_INK)
+            v.end(move missing)
+        }
+    }
+    if card.progress > 0.0 && !card.played { draw_progress(card.progress, w, h, mut v) }
+    if card.played && card.kind == "Episode" { draw_watched(w, mut v) }
+    v.end(move inner)
+    v.end(move at)
+}
+
+fn draw_caption(mut v: ui.View<Msg>, name: str, title: str, detail: str, x: f32, y: f32, width: f32) {
+    let label_font = ui.Font.sized(LABEL_SIZE, FONT_REGULAR)
+    let detail_font = ui.Font.sized(DETAIL_SIZE, FONT_REGULAR)
+    let caption = open_shifted(mut v, "label-${name}", x, y, width)
+    let texts = v.open_col("label", ui.Box { w: .Fixed(width), gap: 6.0 })
+    line(mut v, "label-title", fit(mut v, title, label_font, width), label_font, INK)
+    line(mut v, "label-detail", fit(mut v, detail, detail_font, width), detail_font, SOFT_INK)
+    v.end(move texts)
+    v.end(move caption)
+}
+
+fn draw_watched(w: f32, mut v: ui.View<Msg>) {
+    let badge = v.style(ui.Style { bg: .Some(color(INK)), radius: BADGE_SIZE / 2.0 })
+    let at = open_at(mut v, "watched", w - BADGE_SIZE - PROGRESS_INSET, PROGRESS_INSET)
+    let circle = v.open_stack("badge", ui.Box { w: .Fixed(BADGE_SIZE), h: .Fixed(BADGE_SIZE), style: badge })
+    let mark = open_at(mut v, "mark", 10.0, 5.0)
+    line(mut v, "check", "✓", ui.Font.sized(DETAIL_SIZE, FONT_STRONG), GROUND)
+    v.end(move mark)
+    v.end(move circle)
+    v.end(move at)
+}
+
+fn draw_pill(mut v: ui.View<Msg>, name: str, text: str, x: f32, y: f32, selected: bool, current: bool) -> f32 {
+    let font = ui.Font.sized(ROW_TITLE_SIZE, FONT_STRONG)
+    let width = v.measure_text(text, font) + 2.0 * PILL_PADDING
+    draw_button(mut v, name, text, x, y, width, selected, current)
+    width
+}
+
+fn draw_button(mut v: ui.View<Msg>, name: str, text: str, x: f32, y: f32, width: f32, selected: bool, current: bool) {
+    let font = ui.Font.sized(ROW_TITLE_SIZE, FONT_STRONG)
+    if selected {
+        let reach = RING_GAP + RING_WIDTH
+        let ring = v.style(ui.Style { border_w: RING_WIDTH, border: .Some(color(ACCENT)), radius: PILL_HEIGHT / 2.0 + reach })
+        let around = open_shifted(mut v, "ring-${name}", x - reach, y - reach, width + 2.0 * reach)
+        v.rect("ring", ui.Box { w: .Fixed(width + 2.0 * reach), h: .Fixed(PILL_HEIGHT + 2.0 * reach), style: ring })
+        v.end(move around)
+    }
+    let filled = if selected { color(INK) } else if current { color(PLACEHOLDER) } else { ui.Color.with_alpha(color(GROUND), 0.0) }
+    let back = v.style(ui.Style { bg: .Some(filled), radius: PILL_HEIGHT / 2.0 })
+    let at = open_shifted(mut v, "pill-${name}", x, y, width)
+    let body = v.open_stack("body", ui.Box { w: .Fixed(width), h: .Fixed(PILL_HEIGHT), style: back })
+    let label = open_at(mut v, "label", (width - v.measure_text(text, font)) / 2.0, (PILL_HEIGHT - ROW_TITLE_SIZE * 1.3) / 2.0)
+    line(mut v, "text", text.clone(), font, if selected { GROUND } else { INK })
+    v.end(move label)
+    v.end(move body)
+    v.end(move at)
+}
+
+fn cover(mut v: ui.View<Msg>, shown: Shown, w: f32, h: f32) {
+    let ratio = shown.width.to_f32() / shown.height.to_f32()
+    let wider = ratio > w / h
+    let cw = if wider { h * ratio } else { w }
+    let ch = if wider { h } else { w / ratio }
+    let centred = v.open_col("cover", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center })
+    v.image("picture", ui.Size { w: cw, h: ch }, shown.id)
+    v.end(move centred)
+}
+
+fn draw_progress(progress: f32, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let track = w - 2.0 * PROGRESS_INSET
+    let back = v.style(ui.Style { bg: .Some(ui.Color.with_alpha(color(GROUND), 0.8)), radius: PROGRESS_HEIGHT / 2.0 })
+    let fill = v.style(ui.Style { bg: .Some(color(ACCENT)), radius: PROGRESS_HEIGHT / 2.0 })
+    let y = h - PROGRESS_INSET - PROGRESS_HEIGHT
+    let under = open_at(mut v, "track", PROGRESS_INSET, y)
+    v.rect("track-fill", ui.Box { w: .Fixed(track), h: .Fixed(PROGRESS_HEIGHT), style: back })
+    v.end(move under)
+    let over = open_at(mut v, "done", PROGRESS_INSET, y)
+    v.rect("done-fill", ui.Box { w: .Fixed(track * progress), h: .Fixed(PROGRESS_HEIGHT), style: fill })
+    v.end(move over)
+}
+
+fn open_at(mut v: ui.View<Msg>, key: str, x: f32, y: f32) -> ui.Group {
+    v.open_col(key, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } })
+}
+
+fn open_shifted(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32) -> ui.Group {
+    if x >= 0.0 { return open_at(mut v, key, x, y) }
+    v.open_col(key, ui.Box { w: .Fixed(x + w), h: .Hug, align: .End, pad: ui.Insets { left: 0.0, top: y, right: 0.0, bottom: 0.0 } })
+}
+
+fn line(mut v: ui.View<Msg>, key: str, text: str, font: ui.Font, ink: u32) {
+    let style = v.style(ui.Style { color: .Some(color(ink)), font })
+    v.text(key, text, style)
+}
+
+fn fit(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> str {
+    if text == "" || v.measure_text(text, font) <= width { return text.clone() }
+    let length = text.len()
+    while length > 0u64 {
+        length -= 1u64
+        let cut = "${prefix(text, length)}…"
+        if v.measure_text(cut, font) <= width { return cut }
+    }
+    ""
+}
+
+fn fit_end(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> str {
+    if v.measure_text(text, font) <= width { return text.clone() }
+    let start = 0u64
+    while start < text.len() {
+        start += 1u64
+        let from = std.text.floor_char_boundary(text, start)
+        let cut = "…${piece(text, from, text.len() - from)}"
+        if v.measure_text(cut, font) <= width { return cut }
+    }
+    ""
+}
+
+fn wrap(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32, limit: u64) -> Vec<str> {
+    let parts = words(text)
+    let lines: Vec<str> = Vec.new()
+    let current = ""
+    let i = 0u64
+    while i < parts.len() {
+        let candidate = if current == "" { parts[i].clone() } else { "${current} ${parts[i]}" }
+        if current != "" && v.measure_text(candidate, font) > width {
+            if lines.len() + 1u64 == limit {
+                lines.push(fit(mut v, "${current} ${parts[i]}", font, width))
+                return lines
+            }
+            lines.push(current.clone())
+            current = parts[i].clone()
+        } else {
+            current = candidate
+        }
+        i += 1u64
+    }
+    if current != "" { lines.push(fit(mut v, current, font, width)) }
+    lines
+}

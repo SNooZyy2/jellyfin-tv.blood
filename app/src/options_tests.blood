@@ -1,0 +1,220 @@
+namespace hemogoblin
+
+fn started() -> State {
+    let s = new_state("http://jellyfin", "t")
+    apply(mut s, .SignedIn { name: "n" })
+    s
+}
+
+fn resumed(mut s: State) {
+    let card = episode("a", 1u32, 2u32)
+    card.position = 500u64
+    apply(mut s, .RowLoaded { row: ROW_RESUME, cards: one(move card) })
+}
+
+fn resumed_other(mut s: State) {
+    apply(mut s, .RowLoaded { row: ROW_RESUME, cards: one(episode("c", 2u32, 1u32)) })
+}
+
+fn take_removals(mut s: State) -> u64 {
+    let out = 0u64
+    let i = 0u64
+    while i < s.outbox.len() {
+        match s.outbox[i].clone() {
+            .SetPosition { .. } => out += 1u64
+            _ => {}
+        }
+        i += 1u64
+    }
+    s.outbox = Vec.new()
+    out
+}
+
+test "a short press opens on release, a long press opens the options" {
+    let s = started()
+    resumed(mut s)
+    press_ok(mut s)
+    assert s.holding != 0u64
+    assert s.pages.len() == 0u64
+    release_ok(mut s)
+    assert s.pages.len() == 1u64
+
+    let t = started()
+    resumed(mut t)
+    press_ok(mut t)
+    hold_options(mut t)
+    release_ok(mut t)
+    assert t.options
+    assert t.pages.len() == 0u64
+}
+
+test "outside the two rows OK acts on the press" {
+    let s = started()
+    apply(mut s, .RowLoaded { row: ROW_MOVIES, cards: one(Card { id: "m", title: "m" }) })
+    press_ok(mut s)
+    assert s.holding == 0u64
+    assert s.pages.len() == 1u64
+}
+
+fn three(mut s: State, row: u64) {
+    let cards: Vec<Card> = Vec.new()
+    cards.push(episode("a", 1u32, 2u32))
+    cards.push(episode("b", 1u32, 2u32))
+    cards.push(episode("c", 1u32, 2u32))
+    apply(mut s, .RowLoaded { row, cards: move cards })
+}
+
+fn remove_selected(mut s: State) {
+    toggle_options(mut s)
+    steer(mut s, .Down)
+    press_ok(mut s)
+}
+
+fn ids(s: State, row: u64) -> str {
+    let out = ""
+    let i = 0u64
+    while i < s.home.rows[row].cards.len() {
+        out = "${out}${s.home.rows[row].cards[i].series}"
+        i += 1u64
+    }
+    out
+}
+
+test "removing takes the card out at once and zeroes the position" {
+    let s = started()
+    three(mut s, ROW_RESUME)
+    steer(mut s, .Right)
+    s.outbox = Vec.new()
+    remove_selected(mut s)
+    assert !s.options
+    assert ids(s, ROW_RESUME) == "ac"
+    assert s.home.rows[ROW_RESUME].column == 1u64
+    assert s.home.focus == ROW_RESUME
+    assert holds(s.home.hidden, "b-1-2")
+    assert take_removals(mut s) == 1u64
+}
+
+test "removing the last card moves the cursor to the new last one" {
+    let s = started()
+    three(mut s, ROW_RESUME)
+    steer(mut s, .Right)
+    steer(mut s, .Right)
+    remove_selected(mut s)
+    assert ids(s, ROW_RESUME) == "ab"
+    assert s.home.rows[ROW_RESUME].column == 1u64
+}
+
+test "removing the only card moves the focus to the next row, else the previous one, else the menu" {
+    let s = started()
+    resumed(mut s)
+    apply(mut s, .RowLoaded { row: ROW_MOVIES, cards: one(Card { id: "m", title: "m" }) })
+    remove_selected(mut s)
+    assert s.home.rows[ROW_RESUME].cards.len() == 0u64
+    assert s.home.focus == ROW_MOVIES
+    assert !s.home.on_menu
+    apply(mut s, .RowLoaded { row: ROW_SHOWS, cards: one(Card { id: "s", title: "s" }) })
+    assert s.home.focus == ROW_MOVIES
+
+    let t = started()
+    resumed(mut t)
+    apply(mut t, .RowLoaded { row: ROW_NEXT, cards: one(episode("b", 1u32, 2u32)) })
+    steer(mut t, .Down)
+    remove_selected(mut t)
+    assert t.home.focus == ROW_RESUME
+    assert !t.home.on_menu
+
+    remove_selected(mut t)
+    assert t.home.on_menu
+    steer(mut t, .Down)
+    assert t.home.on_menu
+}
+
+test "a failed removal loads the home page again and brings the card back" {
+    let s = started()
+    resumed(mut s)
+    remove_selected(mut s)
+    s.outbox = Vec.new()
+    apply(mut s, .Failed { asked: .SetPosition { token: "t", id: "a-1-2" }, status: 500u16 })
+    assert !holds(s.home.hidden, "a-1-2")
+    assert s.notice != ""
+    assert s.outbox.len() > 0u64
+    resumed(mut s)
+    assert ids(s, ROW_RESUME) == "a"
+}
+
+test "removing from next episodes only remembers that episode, until it is resumed again" {
+    let s = started()
+    apply(mut s, .RowLoaded { row: ROW_NEXT, cards: one(episode("a", 1u32, 2u32)) })
+    s.outbox = Vec.new()
+    toggle_options(mut s)
+    steer(mut s, .Down)
+    press_ok(mut s)
+    assert holds(s.home.hidden, "a-1-2")
+    assert take_removals(mut s) == 0u64
+    apply(mut s, .RowLoaded { row: ROW_NEXT, cards: one(episode("a", 1u32, 2u32)) })
+    assert s.home.rows[ROW_NEXT].cards.len() == 0u64
+    apply(mut s, .RowLoaded { row: ROW_NEXT, cards: one(episode("a", 1u32, 3u32)) })
+    assert s.home.rows[ROW_NEXT].cards.len() == 1u64
+    load_home(mut s)
+    resumed(mut s)
+    assert holds(s.home.hidden, "a-1-2")
+    resumed(mut s)
+    assert !holds(s.home.hidden, "a-1-2")
+}
+
+test "a row that moves the focus while OK is held does not change what opens" {
+    let s = started()
+    apply(mut s, .RowLoaded { row: ROW_NEXT, cards: one(episode("a", 1u32, 2u32)) })
+    press_ok(mut s)
+    resumed_other(mut s)
+    assert s.home.focus == ROW_RESUME
+    release_ok(mut s)
+    assert s.title.card.id == "a-1-2"
+
+    let t = started()
+    apply(mut t, .RowLoaded { row: ROW_NEXT, cards: one(episode("a", 1u32, 2u32)) })
+    press_ok(mut t)
+    resumed_other(mut t)
+    hold_options(mut t)
+    assert t.option_card.id == "a-1-2"
+    assert t.option_row == ROW_NEXT
+}
+
+test "answers asked for before a removal are dropped" {
+    let s = started()
+    resumed(mut s)
+    apply(mut s, .RowLoaded { row: ROW_NEXT, cards: one(episode("b", 1u32, 2u32)) })
+    load_home(mut s)
+    remove_selected(mut s)
+    resumed(mut s)
+    apply(mut s, .RowLoaded { row: ROW_NEXT, cards: one(episode("a", 1u32, 2u32)) })
+    assert s.home.rows[ROW_RESUME].cards.len() == 0u64
+    assert holds(s.home.hidden, "a-1-2")
+    assert ids(s, ROW_NEXT) == "b"
+
+    load_home(mut s)
+    resumed(mut s)
+    assert !holds(s.home.hidden, "a-1-2")
+    assert ids(s, ROW_RESUME) == "a"
+}
+
+test "moving or going back ends a held OK and the options" {
+    let s = started()
+    resumed(mut s)
+    press_ok(mut s)
+    steer(mut s, .Right)
+    assert s.holding == 0u64
+    toggle_options(mut s)
+    assert !go_back(mut s)
+    assert !s.options
+}
+
+test "a session file without the list of hidden series keeps the sign-in" {
+    try {
+        let session = std.json.decode<Session>("{\"device\":\"d\",\"token\":\"t\",\"quality\":720}")?
+        assert session.token == "t"
+        assert session.hidden.is_none()
+    } catch {
+        _ => assert false
+    }
+}

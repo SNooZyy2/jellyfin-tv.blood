@@ -1,0 +1,27 @@
+namespace hemogoblin
+
+fn draw_title(s: State, mut v: ui.View<Msg>) {
+    let ground = v.style(ui.Style { bg: .Some(color(GROUND)) })
+    v.stack("title", ui.Box { w: .Fill, h: .Fill, style: ground }) { mut v =>
+        draw_backdrop(s, s.title.card.backdrop.clone(), mut v)
+        draw_header(mut v, s.title.card, TITLE_TOP, TITLE_WIDTH, 2u64, 5u64)
+        draw_buttons(s, mut v)
+        if s.notice != "" {
+            let at = open_at(mut v, "notice", PAGE_MARGIN, BUTTONS_TOP + PILL_HEIGHT + 40.0)
+            body(mut v, "notice", s.notice.clone())
+            v.end(move at)
+        }
+        if s.offline { draw_offline(s, mut v) }
+    }
+}
+
+fn draw_buttons(s: State, mut v: ui.View<Msg>) {
+    let labels = buttons(s.lang, s.title.card)
+    let x = PAGE_MARGIN
+    let i = 0u64
+    while i < labels.len() {
+        let chosen = i == s.title.button
+        x += draw_pill(mut v, "button-${i}", labels[i].clone(), x, BUTTONS_TOP, chosen, true) + MENU_GAP
+        i += 1u64
+    }
+}

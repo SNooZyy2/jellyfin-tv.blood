@@ -1,0 +1,54 @@
+namespace hemogoblin
+
+test "a start without token asks for a code" {
+    let s = new_state("http://jellyfin", "")
+    assert s.screen == .Connecting
+    assert s.outbox.len() == 1u64
+    assert s.busy
+}
+
+test "the code is confirmed, then exchanged for a token" {
+    let s = new_state("http://jellyfin", "")
+    apply(mut s, .Initiated { code: "123456", secret: "abc" })
+    assert s.screen == .Code
+    assert !s.busy
+    apply(mut s, .CodeConfirmed)
+    assert s.busy
+    apply(mut s, .Authenticated { token: "t", name: "n" })
+    assert s.screen == .Home
+    assert s.token_changed
+    assert s.code == ""
+}
+
+test "a rejected token leads back to a code" {
+    let s = new_state("http://jellyfin", "old")
+    apply(mut s, .Unauthorized)
+    assert s.token == ""
+    assert s.token_changed
+    assert s.screen == .Connecting
+    assert s.outbox.len() == 2u64
+}
+
+test "an unreachable server keeps the code and tries again" {
+    let s = new_state("http://jellyfin", "")
+    apply(mut s, .Initiated { code: "123456", secret: "abc" })
+    apply(mut s, .Failed { asked: .CheckCode { secret: "abc" }, status: 0u16 })
+    assert s.offline
+    assert s.screen == .Code
+    retry(mut s)
+    assert s.outbox.len() == 2u64
+}
+
+test "identifiers are written as hex" {
+    let bytes = std.bytes.of_str("\n~")
+    assert hex(bytes.view_of()) == "0a7e"
+}
+
+test "going back from the home page or the code page finds nothing to leave" {
+    let home = new_state("http://jellyfin", "t")
+    apply(mut home, .Authenticated { token: "t", name: "n" })
+    assert go_back(mut home)
+    let code = new_state("http://jellyfin", "")
+    apply(mut code, .Initiated { code: "123456", secret: "abc" })
+    assert go_back(mut code)
+}

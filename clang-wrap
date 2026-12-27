@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+patch_release() {
+  python3 - "$1" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+text = path.read_text()
+changes = [
+    (
+        """        if (s->xkb_map && s->rep_rate > 0 && xkb_keymap_key_repeats(s->xkb_map, kc)) {""",
+        """        xkb_keysym_t pressed_sym = s->xkb_st ? xkb_state_key_get_one_sym(s->xkb_st, kc) : XKB_KEY_NoSymbol;
+        if (s->xkb_map && s->rep_rate > 0 && pressed_sym != XKB_KEY_Return && pressed_sym != XKB_KEY_KP_Enter && xkb_keymap_key_repeats(s->xkb_map, kc)) {""",
+    ),
+    (
+        """    } else if (s->rep_active && s->rep_key == kc) {
+        s->rep_active = false;
+    }
+}""",
+        """    } else {
+        if (s->rep_active && s->rep_key == kc) s->rep_active = false;
+        xkb_keysym_t released = s->xkb_st ? xkb_state_key_get_one_sym(s->xkb_st, kc) : XKB_KEY_NoSymbol;
+        if (released == XKB_KEY_Return || released == XKB_KEY_KP_Enter) key_down_sym_repeat(s, XKB_KEY_F12, 0u, false);
+    }
+}""",
+    ),
+]
+for old, new in changes:
+    if text.count(old) != 1:
+        sys.exit(f"clang-wrap: {path} does not match the patch for releasing OK")
+    text = text.replace(old, new)
+path.write_text(text)
+PY
+}
+
+args=()
+overlay=""
+trap '[ -z "$overlay" ] || rm -rf "$overlay"' EXIT
+for a in "$@"; do
+  [ "$a" = "-fno-gnu-inline-asm" ] && continue
+  if [[ $a == */linux/shell_linux.c ]]; then
+    overlay="$(mktemp -d)"
+    source="${a%/shell_linux.c}/wayland_linux.c"
+    cat "$source" >"$overlay/wayland_linux.c"
+    patch_release "$overlay/wayland_linux.c"
+    printf '{"version":0,"use-external-names":false,"roots":[{"type":"file","name":"%s","external-contents":"%s"}]}\n' \
+      "$source" "$overlay/wayland_linux.c" >"$overlay/vfs.yaml"
+  fi
+  args+=("$a")
+done
+clang-19 ${overlay:+-ivfsoverlay "$overlay/vfs.yaml"} "${args[@]}"

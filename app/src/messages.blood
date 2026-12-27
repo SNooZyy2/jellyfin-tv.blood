@@ -1,0 +1,52 @@
+namespace hemogoblin
+
+enum Request {
+    Me { token: str },
+    Initiate,
+    CheckCode { secret: str },
+    Authenticate { secret: str },
+    Libraries { token: str },
+    Resume { token: str },
+    NextUp { token: str },
+    SetPosition { token: str, id: str },
+    Latest { token: str, row: u64, library: str },
+    Because { token: str, library: str, stamp: u64 },
+    Rated { token: str, stamp: u64 },
+    Themed { token: str, library: str, tag: str, stamp: u64 },
+    GridPage { token: str, library: str, kind: str, start: u64, limit: u64, terms: str, stamp: u64 },
+    Facets { token: str, library: str, kind: str },
+    Item { token: str, id: str },
+    Search { token: str, query: str },
+    Episodes { token: str, series: str },
+    PlaybackInfo { token: str, item: str, quality: u64, source: str, audio: u64, burned: u64 },
+    Playstate { token: str, kind: Report, item: str, source: str, session: str, position: u64, paused: bool, transcoding: bool },
+}
+
+enum Event {
+    SignedIn { name: str },
+    Initiated { code: str, secret: str },
+    CodePending,
+    CodeConfirmed,
+    CodeExpired,
+    Authenticated { token: str, name: str },
+    Unauthorized,
+    Failed { asked: Request, status: u16 },
+    Libraries { movies: str, shows: str },
+    RowLoaded { row: u64, cards: Vec<Card> },
+    Suggested { row: u64, stamp: u64, categories: Vec<Category> },
+    PictureReady { key: str, pixels: Vec<u8>, width: u32, height: u32 },
+    PictureFailed { key: str },
+    GridLoaded { stamp: u64, start: u64, total: u64, cards: Vec<Card> },
+    Faceted { library: str, genres: Vec<str>, years: Vec<u32> },
+    ItemLoaded { card: Card },
+    Found { query: str, cards: Vec<Card> },
+    EpisodesLoaded { series: str, cards: Vec<Card> },
+    PlaybackReady { item: str, url: str, source: str, session: str, streams: Vec<Stream>, default_audio: u64, default_index: u64, transcoding: bool },
+    PlaybackRefused { item: str },
+    Reported,
+}
+
+struct Order {
+    token: str
+    want: Want
+}

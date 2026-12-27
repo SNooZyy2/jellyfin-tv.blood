@@ -1,0 +1,91 @@
+namespace hemogoblin
+
+fn draw_search(s: State, mut v: ui.View<Msg>) {
+    let ground = v.style(ui.Style { bg: .Some(color(GROUND)) })
+    v.stack("search", ui.Box { w: .Fill, h: .Fill, style: ground }) { mut v =>
+        draw_entry(s, mut v)
+        draw_keys(s, mut v)
+        draw_search_status(s, mut v)
+        draw_results(s, mut v)
+    }
+}
+
+fn draw_entry(s: State, mut v: ui.View<Msg>) {
+    let font = ui.Font.sized(HEADLINE_SIZE, FONT_STRONG)
+    let text = entry_text(s.search)
+    let at = open_at(mut v, "entry", PAGE_MARGIN, MENU_TOP)
+    if text == "" {
+        line(mut v, "entry-text", search_label(s.lang), font, SOFT_INK)
+    } else {
+        line(mut v, "entry-text", fit_end(mut v, "${text}_", font, ENTRY_WIDTH), font, INK)
+    }
+    v.end(move at)
+}
+
+fn draw_keys(s: State, mut v: ui.View<Msg>) {
+    let i = 0u64
+    while i < CHARACTER_KEYS {
+        let x = PAGE_MARGIN + (i % KEY_COLUMNS).to_f32() * KEY_PITCH_X
+        let y = KEYS_TOP + (i / KEY_COLUMNS).to_f32() * KEY_PITCH_Y
+        let selected = !s.search.on_results && s.search.key == i
+        draw_button(mut v, "key-${i}", letter(i), x, y, KEY_WIDTH, selected, true)
+        i += 1u64
+    }
+    let width = (KEY_COLUMNS - 1u64).to_f32() * KEY_PITCH_X + KEY_WIDTH
+    let top = KEYS_TOP + ((CHARACTER_KEYS - 1u64) / KEY_COLUMNS + 1u64).to_f32() * KEY_PITCH_Y + ACTIONS_GAP
+    let action = KEY_SPACE
+    while action <= KEY_CLEAR {
+        let name = if action == KEY_SPACE { space_key(s.lang) } else if action == KEY_DELETE { delete_key(s.lang) } else { clear_key(s.lang) }
+        let y = top + (action - KEY_SPACE).to_f32() * KEY_PITCH_Y
+        draw_button(mut v, "key-${action}", name, PAGE_MARGIN, y, width, !s.search.on_results && s.search.key == action, true)
+        action += 1u64
+    }
+}
+
+fn search_status(s: State) -> str {
+    if s.offline { return offline_notice(s.lang) }
+    if s.notice != "" { return s.notice.clone() }
+    if s.search.on_results && s.search.cursor < s.search.cards.len() {
+        let card = s.search.cards[s.search.cursor].clone()
+        return joined(card.title.clone(), card.detail.clone())
+    }
+    let asked = query(s.search)
+    if asked == "" { return type_more(s.lang) }
+    if s.search.broken == asked { return search_failed(s.lang) }
+    if s.search.found != asked { return searching_label(s.lang) }
+    if s.search.cards.len() == 0u64 { nothing_found(s.lang) } else { "" }
+}
+
+fn draw_search_status(s: State, mut v: ui.View<Msg>) {
+    let font = ui.Font.sized(FACTS_SIZE, FONT_REGULAR)
+    let at = open_at(mut v, "search-status", RESULTS_LEFT, MENU_TOP + 8.0)
+    line(mut v, "status-text", fit(mut v, search_status(s), font, SCREEN_WIDTH - PAGE_MARGIN - RESULTS_LEFT), font, SOFT_INK)
+    v.end(move at)
+}
+
+fn draw_results(s: State, mut v: ui.View<Msg>) {
+    let clip = v.style(ui.Style { clip_children: true })
+    let at = open_at(mut v, "results-at", 0.0, GRID_TOP)
+    let area = v.open_stack("results", ui.Box { w: .Fixed(v.width()), h: .Fixed(v.height() - GRID_TOP), style: clip })
+    let pitch = POSTER_HEIGHT + GRID_ROW_GAP
+    let row = s.search.cursor / SEARCH_COLUMNS
+    let anchor = if row > 0u64 { row - 1u64 } else { 0u64 }
+    let scroll = v.spring("search-scroll", anchor.to_f32() * pitch, ui.motion.SWIFT)
+    let first = (scroll / pitch).to_u64()
+    let index = first * SEARCH_COLUMNS
+    while index < s.search.cards.len() && index < (first + 4u64) * SEARCH_COLUMNS {
+        if !(s.search.on_results && index == s.search.cursor) { draw_result(s, mut v, index, scroll, false) }
+        index += 1u64
+    }
+    if s.search.on_results && s.search.cursor < s.search.cards.len() { draw_result(s, mut v, s.search.cursor, scroll, true) }
+    v.end(move area)
+    v.end(move at)
+}
+
+fn draw_result(s: State, mut v: ui.View<Msg>, index: u64, scroll: f32, selected: bool) {
+    let y = (index / SEARCH_COLUMNS).to_f32() * (POSTER_HEIGHT + GRID_ROW_GAP) - scroll + GRID_HEADROOM
+    if y < 0.0 { return }
+    let x = RESULTS_LEFT + (index % SEARCH_COLUMNS).to_f32() * (POSTER_WIDTH + CARD_GAP)
+    let card = s.search.cards[index].clone()
+    draw_tile(s, mut v, card, false, "result-${card.id}", x, y, selected)
+}

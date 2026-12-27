@@ -1,0 +1,11 @@
+namespace hemogoblin
+
+fn draw_sign_in(s: State, mut v: ui.View<Msg>) {
+    draw_brand(mut v)
+    heading(mut v, "ask", enter_code(s.lang), HEADLINE_SIZE)
+    let code = v.style(ui.Style { color: .Some(color(INK)), font: ui.Font.sized(CODE_SIZE, FONT_REGULAR) })
+    v.text("code", s.code, code)
+    if s.offline {
+        body(mut v, "offline", offline_notice(s.lang))
+    }
+}

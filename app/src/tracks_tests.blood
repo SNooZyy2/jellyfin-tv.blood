@@ -1,0 +1,148 @@
+namespace hemogoblin
+
+fn sound(id: u64, language: str, selected: bool) -> Track {
+    Track { audio: true, id, language: language.clone(), selected }
+}
+
+fn writing(id: u64, language: str, forced: bool) -> Track {
+    Track { audio: false, id, language: language.clone(), forced }
+}
+
+fn film(german_runs: bool) -> Vec<Track> {
+    let tracks: Vec<Track> = Vec.new()
+    tracks.push(sound(1u64, "eng", !german_runs))
+    tracks.push(sound(2u64, "ger", german_runs))
+    tracks.push(writing(1u64, "eng", true))
+    tracks.push(writing(2u64, "eng", false))
+    tracks.push(writing(3u64, "ger", false))
+    tracks.push(writing(4u64, "ger", true))
+    tracks
+}
+
+test "start with german audio picks german and only forced german subtitles" {
+    let pick = follow(film(false), .Unknown, 1u64, "de")
+    assert pick.speech == .Preferred
+    assert pick.audio == 2u64
+    assert pick.subtitle == .Some(4u64)
+    let tracks: Vec<Track> = Vec.new()
+    tracks.push(sound(1u64, "de-DE", true))
+    tracks.push(writing(1u64, "ger", false))
+    let plain = follow(tracks, .Unknown, 0u64, "de")
+    assert plain.audio == 0u64
+    assert plain.subtitle == .Some(0u64)
+}
+
+test "start without german audio keeps the default and shows english subtitles" {
+    let tracks: Vec<Track> = Vec.new()
+    tracks.push(sound(1u64, "fre", true))
+    tracks.push(sound(2u64, "jpn", false))
+    tracks.push(writing(1u64, "eng", true))
+    tracks.push(writing(2u64, "eng", false))
+    let pick = follow(tracks, .Unknown, 2u64, "de")
+    assert pick.speech == .Other
+    assert pick.audio == 2u64
+    assert pick.subtitle == .Some(2u64)
+    let bare: Vec<Track> = Vec.new()
+    bare.push(sound(1u64, "eng", true))
+    assert follow(bare, .Unknown, 0u64, "de").subtitle == .Some(0u64)
+}
+
+test "plain english subtitles win over those for the hard of hearing" {
+    let tracks: Vec<Track> = Vec.new()
+    tracks.push(sound(1u64, "eng", true))
+    tracks.push(Track { audio: false, id: 1u64, language: "eng", impaired: true })
+    assert follow(tracks, .Unknown, 0u64, "de").subtitle == .Some(1u64)
+    tracks.push(writing(2u64, "eng", false))
+    assert follow(tracks, .Unknown, 0u64, "de").subtitle == .Some(2u64)
+}
+
+test "changing from german to another language turns english subtitles on" {
+    let pick = follow(film(false), .Preferred, 1u64, "de")
+    assert pick.speech == .Other
+    assert pick.audio == 0u64
+    assert pick.subtitle == .Some(2u64)
+}
+
+test "changing back to german turns subtitles off except forced german ones" {
+    let pick = follow(film(true), .Other, 1u64, "de")
+    assert pick.speech == .Preferred
+    assert pick.subtitle == .Some(4u64)
+    let tracks: Vec<Track> = Vec.new()
+    tracks.push(sound(1u64, "ger", true))
+    tracks.push(writing(1u64, "eng", false))
+    assert follow(tracks, .Other, 0u64, "de").subtitle == .Some(0u64)
+}
+
+test "subtitles chosen by hand stay until the language class changes" {
+    let same = follow(film(true), .Preferred, 1u64, "de")
+    assert same.audio == 0u64
+    assert same.subtitle.is_none()
+    assert follow(film(false), .Other, 2u64, "de").subtitle.is_none()
+}
+
+test "a track title stands in for a missing language" {
+    assert tongue("", "German 5.1") == "de"
+    assert tongue("und", "English (SDH)") == "en"
+    assert tongue("", "Commentary") == ""
+    assert tongue("Deutsch", "") == "de"
+    assert tongue("en-US", "") == "en"
+}
+
+test "titles with letters beyond ascii split into whole words" {
+    let words = terms("Französisch Hörfilm – Español 5.1")
+    assert words.len() == 6u64
+    assert words[0u64] == "französisch"
+    assert words[1u64] == "hörfilm"
+    assert words[2u64] == "–"
+    assert words[3u64] == "español"
+    assert words[4u64] == "5"
+    assert words[5u64] == "1"
+    assert described(Track { audio: true, id: 1u64, title: "Hörfilmfassung" })
+    assert terms("HÖRFILM")[0u64] == "hörfilm"
+}
+
+test "track names are readable" {
+    assert track_name(.English, Track { audio: true, id: 1u64, language: "ger", codec: "ac3", channels: 6u64 }) == "German · AC3 5.1"
+    assert track_name(.English, writing(1u64, "eng", false)) == "English"
+    assert track_name(.English, Track { audio: false, id: 2u64, language: "eng", impaired: true }) == "English (SDH)"
+    assert track_name(.English, writing(3u64, "ger", true)) == "German (forced)"
+}
+
+fn listed(json: str) -> Vec<Track> {
+    let none: Vec<Stream> = Vec.new()
+    try {
+        tracks_of(std.json.Value.parse(json)?, none)
+    } catch {
+        std.json.Bad { .. } => Vec.new()
+    }
+}
+
+test "audio description is only a fallback even when the player already runs it" {
+    let flagged = listed("[{\"type\":\"audio\",\"id\":1,\"lang\":\"ger\",\"selected\":true,\"visual-impaired\":true},{\"type\":\"audio\",\"id\":2,\"lang\":\"ger\"}]")
+    assert follow(flagged, .Unknown, 0u64, "de").audio == 2u64
+    let named = listed("[{\"type\":\"audio\",\"id\":1,\"lang\":\"ger\",\"selected\":true,\"title\":\"Deutsch (Audiodeskription)\"},{\"type\":\"audio\",\"id\":2,\"lang\":\"ger\",\"title\":\"Deutsch\"}]")
+    assert follow(named, .Unknown, 0u64, "de").audio == 2u64
+    let only = listed("[{\"type\":\"audio\",\"id\":1,\"lang\":\"eng\",\"selected\":true},{\"type\":\"audio\",\"id\":2,\"lang\":\"ger\",\"visual-impaired\":true}]")
+    assert follow(only, .Unknown, 0u64, "de").audio == 2u64
+}
+
+test "forced or erzwungen in the name counts as forced" {
+    let tracks = listed("[{\"type\":\"audio\",\"id\":1,\"lang\":\"ger\",\"selected\":true},{\"type\":\"sub\",\"id\":1,\"lang\":\"ger\",\"title\":\"Deutsch Forced\"}]")
+    assert follow(tracks, .Unknown, 0u64, "de").subtitle == .Some(1u64)
+    let german = listed("[{\"type\":\"audio\",\"id\":1,\"lang\":\"ger\",\"selected\":true},{\"type\":\"sub\",\"id\":1,\"lang\":\"ger\",\"title\":\"Voll\"},{\"type\":\"sub\",\"id\":2,\"title\":\"Deutsch [erzwungen]\"}]")
+    assert follow(german, .Unknown, 0u64, "de").subtitle == .Some(2u64)
+    let english = listed("[{\"type\":\"audio\",\"id\":1,\"lang\":\"eng\",\"selected\":true},{\"type\":\"sub\",\"id\":1,\"lang\":\"eng\",\"title\":\"forced\"}]")
+    assert follow(english, .Unknown, 0u64, "de").subtitle == .Some(0u64)
+}
+
+test "codes that name no language leave it to the title" {
+    let codes = ["", "und", "unk", "mis", "zxx", "mul", "unknown", "MUL"]
+    let i = 0u64
+    while i < codes.len() {
+        assert tongue(codes[i], "Deutsch") == "de"
+        assert tongue(codes[i], "Commentary") == ""
+        i += 1u64
+    }
+    assert tongue("Englisch", "") == "en"
+    assert tongue("und", "Spur (en)") == "en"
+}

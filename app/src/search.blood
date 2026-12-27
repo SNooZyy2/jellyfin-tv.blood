@@ -1,0 +1,186 @@
+namespace hemogoblin
+
+const KEY_COLUMNS: u64 = 6u64
+const CHARACTER_KEYS: u64 = 40u64
+const KEY_SPACE: u64 = 40u64
+const KEY_DELETE: u64 = 41u64
+const KEY_CLEAR: u64 = 42u64
+const SEARCH_COLUMNS: u64 = 4u64
+const SEARCH_LENGTH: u64 = 40u64
+const SEARCH_LIMIT: u64 = 48u64
+
+struct Search {
+    typed: Vec<str> = Vec.new()
+    key: u64 = 0u64
+    on_results: bool = false
+    cards: Vec<Card> = Vec.new()
+    cursor: u64 = 0u64
+    found: str = ""
+    edits: u64 = 0u64
+    due: bool = false
+    broken: str = ""
+}
+
+fn letter(key: u64) -> str {
+    if key < 26u64 { return piece("ABCDEFGHIJKLMNOPQRSTUVWXYZ", key, 1u64) }
+    if key == 26u64 { return "Ä" }
+    if key == 27u64 { return "Ö" }
+    if key == 28u64 { return "Ü" }
+    if key == 29u64 { return "ß" }
+    piece("0123456789", key - 30u64, 1u64)
+}
+
+fn joined_text(typed: Vec<str>, from: u64, to: u64) -> str {
+    let out = ""
+    let i = from
+    while i < to {
+        out.push(typed[i].clone())
+        i += 1u64
+    }
+    out
+}
+
+fn entry_text(search: Search) -> str {
+    joined_text(search.typed, 0u64, search.typed.len())
+}
+
+fn query(search: Search) -> str {
+    let from = 0u64
+    let to = search.typed.len()
+    while from < to && search.typed[from] == " " { from += 1u64 }
+    while to > from && search.typed[to - 1u64] == " " { to -= 1u64 }
+    if to - from < 2u64 { return "" }
+    joined_text(search.typed, from, to)
+}
+
+fn press_key(mut search: Search) {
+    if search.key == KEY_DELETE || search.key == KEY_CLEAR {
+        let keep = if search.key == KEY_CLEAR || search.typed.len() == 0u64 { 0u64 } else { search.typed.len() - 1u64 }
+        let kept: Vec<str> = Vec.new()
+        let i = 0u64
+        while i < keep {
+            kept.push(search.typed[i].clone())
+            i += 1u64
+        }
+        search.typed = move kept
+    } else if search.typed.len() < SEARCH_LENGTH {
+        search.typed.push(if search.key == KEY_SPACE { " " } else { letter(search.key) })
+    }
+    search.broken = ""
+    search.edits += 1u64
+    search.due = true
+    if query(search) == "" {
+        search.cards = Vec.new()
+        search.cursor = 0u64
+        search.found = ""
+        search.on_results = false
+    }
+}
+
+fn place_results(mut search: Search, asked: str, move cards: Vec<Card>) {
+    if asked != query(search) { return }
+    let kept = search.found == asked && search.cursor < cards.len()
+    if !kept { search.cursor = 0u64 }
+    if cards.len() == 0u64 { search.on_results = false }
+    search.cards = move cards
+    search.found = asked.clone()
+}
+
+fn current_results(search: Search) -> bool {
+    search.found != "" && search.found == query(search)
+}
+
+fn step_search(mut search: Search, right: bool, horizontal: bool) {
+    if search.on_results {
+        step_results(mut search, right, horizontal)
+    } else {
+        step_keys(mut search, right, horizontal)
+    }
+}
+
+fn step_results(mut search: Search, forward: bool, horizontal: bool) {
+    let count = search.cards.len()
+    let column = search.cursor % SEARCH_COLUMNS
+    if horizontal {
+        if forward {
+            if column + 1u64 < SEARCH_COLUMNS && search.cursor + 1u64 < count { search.cursor += 1u64 }
+        } else if column == 0u64 {
+            search.on_results = false
+        } else {
+            search.cursor -= 1u64
+        }
+    } else if forward {
+        if search.cursor + SEARCH_COLUMNS < count {
+            search.cursor += SEARCH_COLUMNS
+        } else if count > 0u64 && search.cursor / SEARCH_COLUMNS < (count - 1u64) / SEARCH_COLUMNS {
+            search.cursor = count - 1u64
+        }
+    } else if search.cursor >= SEARCH_COLUMNS {
+        search.cursor -= SEARCH_COLUMNS
+    }
+}
+
+fn step_keys(mut search: Search, forward: bool, horizontal: bool) {
+    let key = search.key
+    let character = key < CHARACTER_KEYS
+    let last_row = (CHARACTER_KEYS - 1u64) / KEY_COLUMNS * KEY_COLUMNS
+    if horizontal {
+        if forward {
+            if character && key % KEY_COLUMNS + 1u64 < KEY_COLUMNS && key + 1u64 < CHARACTER_KEYS {
+                search.key += 1u64
+            } else if search.cards.len() > 0u64 && current_results(search) {
+                search.on_results = true
+            }
+        } else if character && key % KEY_COLUMNS > 0u64 {
+            search.key -= 1u64
+        }
+    } else if forward {
+        if !character {
+            if key < KEY_CLEAR { search.key += 1u64 }
+        } else if key + KEY_COLUMNS < CHARACTER_KEYS {
+            search.key += KEY_COLUMNS
+        } else {
+            search.key = if key < last_row { CHARACTER_KEYS - 1u64 } else { KEY_SPACE }
+        }
+    } else if key == KEY_SPACE {
+        search.key = last_row
+    } else if key > KEY_SPACE {
+        search.key -= 1u64
+    } else if key >= KEY_COLUMNS {
+        search.key -= KEY_COLUMNS
+    }
+}
+
+fn wanted_search(search: Search) -> Vec<Want> {
+    let wants: Vec<Want> = Vec.new()
+    let row = search.cursor / SEARCH_COLUMNS
+    let start = row * SEARCH_COLUMNS
+    let i = start
+    while i < search.cards.len() && i < start + 3u64 * SEARCH_COLUMNS {
+        want_card(mut wants, search.cards[i], false)
+        i += 1u64
+    }
+    let j = if row > 0u64 { start - SEARCH_COLUMNS } else { start }
+    while j < start && j < search.cards.len() {
+        want_card(mut wants, search.cards[j], false)
+        j += 1u64
+    }
+    wants
+}
+
+fn encoded(text: str) -> str {
+    let out = ""
+    let i = 0u64
+    while i < text.len() {
+        let byte = text.byte(i)
+        let plain = (byte >= 48u8 && byte <= 57u8) || (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8) || byte == 45u8 || byte == 46u8 || byte == 95u8 || byte == 126u8
+        if plain {
+            out.push_byte(byte)
+        } else {
+            out.push("%")
+            out.push(hex_digits(byte.to_u64()))
+        }
+        i += 1u64
+    }
+    out
+}

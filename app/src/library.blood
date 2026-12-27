@@ -1,0 +1,200 @@
+namespace hemogoblin
+
+@derive(std.Json) struct ImageTags { Primary: Option<str> }
+@derive(std.Json) struct UserData { PlayedPercentage: Option<f64>, PlaybackPositionTicks: Option<u64>, Played: Option<bool> }
+
+@derive(std.Json) struct ProviderReply { TmdbCollection: Option<str> }
+@derive(std.Json) struct RecommendationReply { RecommendationType: str, BaselineItemName: Option<str>, Items: Vec<ItemReply> }
+
+@derive(std.Json)
+struct ItemReply {
+    Id: str
+    Name: str
+    Type: str
+    CollectionType: Option<str>
+    SeriesName: Option<str>
+    SeriesId: Option<str>
+    ParentIndexNumber: Option<u32>
+    IndexNumber: Option<u32>
+    ProductionYear: Option<u32>
+    RunTimeTicks: Option<u64>
+    Overview: Option<str>
+    Taglines: Option<Vec<str>>
+    CriticRating: Option<f64>
+    ProviderIds: Option<ProviderReply>
+    ImageTags: Option<ImageTags>
+    BackdropImageTags: Option<Vec<str>>
+    ParentBackdropItemId: Option<str>
+    ParentBackdropImageTags: Option<Vec<str>>
+    SeriesPrimaryImageTag: Option<str>
+    SeasonName: Option<str>
+    OfficialRating: Option<str>
+    CommunityRating: Option<f64>
+    UserData: Option<UserData>
+}
+
+@derive(std.Json) struct ItemsReply { Items: Vec<ItemReply>, TotalRecordCount: Option<u64> }
+
+const TICKS_PER_MINUTE: u64 = 600000000u64
+
+fn text_of(value: Option<str>) -> str {
+    match value {
+        .Some(text) => text.clone()
+        .None => ""
+    }
+}
+
+fn number_of(value: Option<u32>) -> u32 {
+    match value {
+        .Some(number) => number
+        .None => 0u32
+    }
+}
+
+fn first_of(tags: Option<Vec<str>>) -> str {
+    match tags {
+        .Some(list) => if list.len() > 0u64 { list[0u64].clone() } else { "" }
+        .None => ""
+    }
+}
+
+fn primary_of(item: ItemReply) -> str {
+    match item.ImageTags {
+        .Some(tags) => text_of(tags.Primary.clone())
+        .None => ""
+    }
+}
+
+fn facts(lang: Lang, year: u32, ticks: Option<u64>) -> str {
+    let out = if year > 0u32 { "$year" } else { "" }
+    let minutes = match ticks {
+        .Some(value) => value / TICKS_PER_MINUTE
+        .None => 0u64
+    }
+    if minutes > 0u64 {
+        if out != "" { out.push("  ·  ") }
+        out.push(duration(lang, minutes))
+    }
+    out
+}
+
+fn critic_of(rating: Option<f64>) -> Option<u32> {
+    match rating {
+        .Some(value) => .Some((value + 0.5).to_u32())
+        .None => .None
+    }
+}
+
+fn collection_of(providers: Option<ProviderReply>) -> str {
+    match providers {
+        .Some(found) => text_of(found.TmdbCollection.clone())
+        .None => ""
+    }
+}
+
+fn verdict(lang: Lang, age: str, rating: Option<f64>, critic: Option<u32>) -> str {
+    let out = age.clone()
+    match rating {
+        .Some(value) => if value > 0.0 {
+            let tenths = (value * 10.0 + 0.5).to_u64()
+            if out != "" { out.push("  ·  ") }
+            out.push(rating_text(lang, tenths))
+        }
+        .None => {}
+    }
+    match critic {
+        .Some(value) => {
+            if out != "" { out.push("  ·  ") }
+            out.push(critic_text(lang, value))
+        }
+        .None => {}
+    }
+    out
+}
+
+fn backdrop_of(item: ItemReply) -> Picture {
+    let own = first_of(item.BackdropImageTags.clone())
+    if own != "" { return Picture { item: item.Id.clone(), kind: "Backdrop", tag: own } }
+    let parent = first_of(item.ParentBackdropImageTags.clone())
+    if parent == "" { return Picture {} }
+    Picture { item: text_of(item.ParentBackdropItemId.clone()), kind: "Backdrop", tag: parent }
+}
+
+fn card_of(lang: Lang, item: ItemReply) -> Card {
+    let primary = primary_of(item)
+    let own = if primary == "" { Picture {} } else { Picture { item: item.Id.clone(), kind: "Primary", tag: primary } }
+    let backdrop = backdrop_of(item)
+    let year = number_of(item.ProductionYear)
+    let card = Card {
+        id: item.Id.clone(),
+        title: item.Name.clone(),
+        detail: if year > 0u32 { "$year" } else { "" },
+        facts: joined(facts(lang, year, item.RunTimeTicks), verdict(lang, text_of(item.OfficialRating.clone()), item.CommunityRating, critic_of(item.CriticRating))),
+        overview: text_of(item.Overview.clone()),
+        tagline: if item.Type == "Episode" { "" } else { first_of(item.Taglines.clone()) },
+        critic: critic_of(item.CriticRating),
+        collection: collection_of(item.ProviderIds.clone()),
+        wide: backdrop.clone(),
+        poster: own.clone(),
+        backdrop: backdrop.clone(),
+        kind: item.Type.clone(),
+        series: text_of(item.SeriesId.clone()),
+        season: text_of(item.SeasonName.clone()),
+        season_number: number_of(item.ParentIndexNumber),
+        number: number_of(item.IndexNumber),
+    }
+    match item.RunTimeTicks {
+        .Some(ticks) => {
+            card.runtime = ticks
+            card.duration = duration(lang, ticks / TICKS_PER_MINUTE)
+        }
+        .None => {}
+    }
+    if card.wide.item == "" { card.wide = own.clone() }
+    if item.Type == "Episode" {
+        let place = "S${number_of(item.ParentIndexNumber)} E${number_of(item.IndexNumber)}"
+        card.title = text_of(item.SeriesName.clone())
+        card.episode_name = item.Name.clone()
+        card.detail = "${place}  ·  ${item.Name}"
+        card.facts = joined(card.detail.clone(), card.facts.clone())
+        if own.item != "" { card.wide = own.clone() }
+        card.poster = Picture { item: text_of(item.SeriesId.clone()), kind: "Primary", tag: text_of(item.SeriesPrimaryImageTag.clone()) }
+    }
+    match item.UserData {
+        .Some(data) => {
+            match data.Played {
+                .Some(played) => card.played = played
+                .None => {}
+            }
+            match data.PlaybackPositionTicks {
+                .Some(position) => card.position = position
+                .None => {}
+            }
+            card.started = card.position > 0u64 || (data.PlayedPercentage ?? 0.0) > 0.0
+            if item.Type != "Series" {
+                match data.PlayedPercentage {
+                    .Some(percentage) => card.progress = percentage.to_f32() / 100.0
+                    .None => {}
+                }
+            }
+        }
+        .None => {}
+    }
+    card
+}
+
+fn joined(first: str, second: str) -> str {
+    if first == "" { return second.clone() }
+    if second == "" { return first.clone() }
+    "${first}  ·  ${second}"
+}
+
+fn cards_of(lang: Lang, items: Vec<ItemReply>) -> Vec<Card> {
+    let cards: Vec<Card> = Vec.new()
+    let i = 0u64
+    while i < items.len() {
+        cards.push(card_of(lang, items[i]))
+        i += 1u64
+    }
+    cards
+}

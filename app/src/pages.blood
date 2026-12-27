@@ -1,0 +1,245 @@
+namespace hemogoblin
+
+@derive(Copy, Eq) enum Page { Grid, Title, Series, Search }
+
+const GRID_COLUMNS: u64 = 7u64
+const GRID_BATCH: u64 = 60u64
+
+struct Grid {
+    lang: Lang = Lang.English
+    library: str = ""
+    title: str = ""
+    kind: str = ""
+    cards: Vec<Card> = Vec.new()
+    total: u64 = 0u64
+    cursor: u64 = 0u64
+    loaded: bool = false
+    loading: bool = false
+    stamp: u64 = 0u64
+    sort: u64 = 0u64
+    genre: str = ""
+    decade: u64 = 0u64
+    unplayed: bool = false
+    genres: Vec<str> = Vec.new()
+    decades: Vec<u64> = Vec.new()
+    on_bar: bool = false
+    button: u64 = 0u64
+    choosing: bool = false
+    choice: u64 = 0u64
+    broken: bool = false
+    facets_broken: bool = false
+}
+
+struct Title {
+    card: Card
+    button: u64 = 0u64
+}
+
+struct Show {
+    card: Card
+    episodes: Vec<Card> = Vec.new()
+    seasons: Vec<str> = Vec.new()
+    columns: Vec<u64> = Vec.new()
+    season: u64 = 0u64
+    on_seasons: bool = false
+    loaded: bool = false
+    wanted: str = ""
+    after: bool = false
+}
+
+fn step_grid_column(mut g: Grid, right: bool) {
+    if g.choosing { return }
+    if g.on_bar {
+        if right && g.button + 1u64 < bar_length(g) { g.button += 1u64 }
+        if !right && g.button > 0u64 { g.button -= 1u64 }
+        return
+    }
+    if right {
+        if g.cursor + 1u64 < g.cards.len() { g.cursor += 1u64 }
+    } else if g.cursor > 0u64 {
+        g.cursor -= 1u64
+    }
+}
+
+fn step_grid_row(mut g: Grid, down: bool) {
+    if g.choosing {
+        if down && g.choice + 1u64 < choices(g).len() { g.choice += 1u64 }
+        if !down && g.choice > 0u64 { g.choice -= 1u64 }
+        return
+    }
+    if g.on_bar {
+        if down && g.cards.len() > 0u64 { g.on_bar = false }
+        return
+    }
+    if down {
+        if g.cursor + GRID_COLUMNS < g.cards.len() {
+            g.cursor += GRID_COLUMNS
+        } else if g.cards.len() > 0u64 && g.cursor / GRID_COLUMNS < (g.cards.len() - 1u64) / GRID_COLUMNS {
+            g.cursor = g.cards.len() - 1u64
+        }
+    } else if g.cursor >= GRID_COLUMNS {
+        g.cursor -= GRID_COLUMNS
+    } else {
+        g.on_bar = true
+    }
+}
+
+fn needs_more(g: Grid) -> bool {
+    !g.loading && g.cards.len() < g.total && g.cursor + 3u64 * GRID_COLUMNS >= g.cards.len()
+}
+
+fn append_grid(mut g: Grid, start: u64, total: u64, move cards: Vec<Card>) {
+    if start > g.cards.len() { return }
+    let delivered = cards.len()
+    let reached = start + delivered
+    let i = 0u64
+    while i < cards.len() {
+        if !held_card(g.cards, cards[i].id) { g.cards.push(cards[i].clone()) }
+        i += 1u64
+    }
+    g.total = g.cards.len() + if delivered > 0u64 && total > reached { total - reached } else { 0u64 }
+    g.loaded = true
+    g.loading = false
+}
+
+fn held_card(cards: Vec<Card>, id: str) -> bool {
+    let i = 0u64
+    while i < cards.len() {
+        if cards[i].id == id { return true }
+        i += 1u64
+    }
+    false
+}
+
+fn season_episodes(show: Show) -> Vec<Card> {
+    let out: Vec<Card> = Vec.new()
+    if show.season >= show.seasons.len() { return out }
+    let i = 0u64
+    while i < show.episodes.len() {
+        if show.episodes[i].season == show.seasons[show.season] { out.push(show.episodes[i].clone()) }
+        i += 1u64
+    }
+    out
+}
+
+fn episode_column(show: Show) -> u64 {
+    if show.season >= show.columns.len() { return 0u64 }
+    show.columns[show.season]
+}
+
+fn entry_episode(show: Show) -> u64 {
+    let i = 0u64
+    while i < show.episodes.len() {
+        if show.wanted != "" && show.episodes[i].id == show.wanted {
+            return if show.after && i + 1u64 < show.episodes.len() { i + 1u64 } else { i }
+        }
+        i += 1u64
+    }
+    let j = 0u64
+    while j < show.episodes.len() {
+        if !show.episodes[j].played && show.episodes[j].season_number > 0u32 { return j }
+        j += 1u64
+    }
+    0u64
+}
+
+fn place_episodes(mut show: Show, move cards: Vec<Card>) {
+    let seasons: Vec<str> = Vec.new()
+    let columns: Vec<u64> = Vec.new()
+    let i = 0u64
+    while i < cards.len() {
+        if !holds(seasons, cards[i].season) {
+            seasons.push(cards[i].season.clone())
+            columns.push(0u64)
+        }
+        i += 1u64
+    }
+    let keep = show.loaded && !show.after && seasons.len() == show.seasons.len()
+    show.episodes = move cards
+    show.seasons = move seasons
+    if keep { return }
+    show.columns = move columns
+    show.loaded = true
+    if show.episodes.len() == 0u64 { return }
+    let entry = entry_episode(show)
+    let season = 0u64
+    let column = 0u64
+    let k = 0u64
+    while k < show.seasons.len() {
+        if show.seasons[k] == show.episodes[entry].season { season = k }
+        k += 1u64
+    }
+    let m = 0u64
+    while m < entry {
+        if show.episodes[m].season == show.episodes[entry].season { column += 1u64 }
+        m += 1u64
+    }
+    show.season = season
+    show.columns[season] = column
+    show.on_seasons = false
+    show.after = false
+    show.wanted = ""
+}
+
+fn step_show_column(mut show: Show, right: bool) {
+    if show.on_seasons {
+        if right {
+            if show.season + 1u64 < show.seasons.len() { show.season += 1u64 }
+        } else if show.season > 0u64 {
+            show.season -= 1u64
+        }
+        return
+    }
+    let count = season_episodes(show).len()
+    let season = show.season
+    if season >= show.columns.len() { return }
+    if right {
+        if show.columns[season] + 1u64 < count { show.columns[season] += 1u64 }
+    } else if show.columns[season] > 0u64 {
+        show.columns[season] -= 1u64
+    }
+}
+
+fn season_shift(widths: Vec<f32>, current: u64) -> f32 {
+    if current >= widths.len() { return 0.0 }
+    let start = PAGE_MARGIN - PILL_PADDING
+    let left = start
+    let right = start
+    let end = start - MENU_GAP
+    let i = 0u64
+    while i < widths.len() {
+        if i == current { left = end + MENU_GAP }
+        end += MENU_GAP + widths[i]
+        if i == current { right = end }
+        i += 1u64
+    }
+    let most = end + start - SCREEN_WIDTH
+    let wanted = if current + 1u64 < widths.len() { right + MENU_GAP + SEASON_PEEK - SCREEN_WIDTH } else { most }
+    let shift = if wanted < most { wanted } else { most }
+    let shift = if shift < left - start { shift } else { left - start }
+    if shift > 0.0 { shift } else { 0.0 }
+}
+
+fn step_show_row(mut show: Show, down: bool) {
+    show.on_seasons = !down
+}
+
+fn buttons(lang: Lang, card: Card) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    if card.position > 0u64 {
+        out.push(resume_from(lang, clock(card.position)))
+        out.push(start_over(lang))
+    } else {
+        out.push(play_label(lang))
+    }
+    out
+}
+
+fn clock(ticks: u64) -> str {
+    let seconds = ticks / 10000000u64
+    "${seconds / 3600u64}:${two_digits(seconds / 60u64 % 60u64)}:${two_digits(seconds % 60u64)}"
+}
+
+fn two_digits(value: u64) -> str {
+    if value < 10u64 { "0${value}" } else { "${value}" }
+}

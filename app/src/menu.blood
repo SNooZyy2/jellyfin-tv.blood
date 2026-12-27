@@ -1,0 +1,152 @@
+namespace hemogoblin
+
+const MENU_ROWS: u64 = 7u64
+const MENU_COLUMNS: u64 = 3u64
+const MENU_WIDTH: u64 = 512u64
+const MENU_PITCH: u64 = 608u64
+const MENU_HEAD: u64 = 452u64
+const MENU_FIRST: u64 = 516u64
+const ROW_PITCH: u64 = 64u64
+const ROW_BOX: u64 = 52u64
+const MARK_WIDTH: u64 = 40u64
+
+struct Entry {
+    name: str
+    id: u64
+    active: bool
+}
+
+fn entries(lang: Lang, play: Playback, quality: u64, column: u64) -> Vec<Entry> {
+    let out: Vec<Entry> = Vec.new()
+    if column == 2u64 {
+        let row = 0u64
+        while row < 4u64 {
+            out.push(Entry { name: level_name(level_of(row)), id: row, active: level_of(row) == quality })
+            row += 1u64
+        }
+        return out
+    }
+    let tracks = offered(play)
+    let audio = column == 0u64
+    if !audio {
+        let shown = false
+        let i = 0u64
+        while i < tracks.len() {
+            if !tracks[i].audio && tracks[i].selected { shown = true }
+            i += 1u64
+        }
+        out.push(Entry { name: subtitles_off(lang), id: NO_SUBTITLE, active: !shown })
+    }
+    let i = 0u64
+    while i < tracks.len() {
+        if tracks[i].audio == audio {
+            out.push(Entry { name: track_name(lang, tracks[i]), id: tracks[i].id, active: tracks[i].selected })
+        }
+        i += 1u64
+    }
+    out
+}
+
+fn active_row(rows: Vec<Entry>) -> u64 {
+    let i = 0u64
+    while i < rows.len() {
+        if rows[i].active { return i }
+        i += 1u64
+    }
+    0u64
+}
+
+fn open_menu(mut s: State) {
+    s.play.menu = true
+    s.play.overlay = 0u64
+    s.play.column = 0u64
+    s.play.row = active_row(entries(s.lang, s.play, s.quality, 0u64))
+}
+
+fn steer_menu(mut s: State, name: str) {
+    let rows = entries(s.lang, s.play, s.quality, s.play.column)
+    if name == "up" && s.play.row > 0u64 { s.play.row -= 1u64 }
+    if name == "down" && s.play.row + 1u64 < rows.len() { s.play.row += 1u64 }
+    let column = s.play.column
+    if name == "left" && column > 0u64 { column -= 1u64 }
+    if name == "right" && column + 1u64 < MENU_COLUMNS { column += 1u64 }
+    if column != s.play.column {
+        s.play.column = column
+        s.play.row = active_row(entries(s.lang, s.play, s.quality, column))
+    }
+    if name == "ok" && s.play.row < rows.len() { choose(mut s, rows[s.play.row].id) }
+}
+
+fn choose(mut s: State, id: u64) {
+    if s.play.switching { return }
+    if s.play.column == 2u64 {
+        set_quality(mut s, level_of(id))
+    } else if s.play.column == 0u64 {
+        if chosen(offered(s.play), true) != id { select_tracks(mut s, id, .None) }
+    } else {
+        select_tracks(mut s, 0u64, .Some(id))
+    }
+}
+
+fn menu_overlay(lang: Lang, play: Playback, quality: u64) -> str {
+    let out = ""
+    let i = 0u64
+    while i < 24u64 {
+        let top = 300u64 + i * 5u64
+        let clear = 255u64 - (i + 1u64) * 9u64
+        out.push(box(0u64, top, 1920u64, 5u64, 0u64, "0E1012", clear))
+        i += 1u64
+    }
+    out.push(box(0u64, 420u64, 1920u64, 660u64, 0u64, "0E1012", 23u64))
+    let column = 0u64
+    while column < MENU_COLUMNS {
+        out.push(menu_column(lang, play, quality, column))
+        column += 1u64
+    }
+    out
+}
+
+fn menu_column(lang: Lang, play: Playback, quality: u64, column: u64) -> str {
+    let out = ""
+    let x = 96u64 + column * MENU_PITCH
+    let title = if column == 0u64 { audio_heading(lang) } else if column == 1u64 { subtitles_heading(lang) } else { quality_heading(lang) }
+    out.push("{\\an4\\pos(${x + MARK_WIDTH},${MENU_HEAD})\\bord0\\shad0\\fnInter\\fs30\\b600\\1c&HAAB5BD&}${title}\n")
+    let rows = entries(lang, play, quality, column)
+    let focus = if column == play.column { play.row } else { active_row(rows) }
+    let first = if focus >= MENU_ROWS { focus + 1u64 - MENU_ROWS } else { 0u64 }
+    let shown = 0u64
+    while shown < MENU_ROWS && first + shown < rows.len() {
+        let index = first + shown
+        let y = MENU_FIRST + shown * ROW_PITCH
+        let cursor = column == play.column && index == play.row
+        if cursor {
+            out.push(ring(x - 25u64, y - 9u64, MENU_WIDTH + 18u64, ROW_BOX + 18u64, 20u64))
+            out.push(box(x - 16u64, y, MENU_WIDTH, ROW_BOX, 12u64, "E6EDF2", 0u64))
+        }
+        let ink = if cursor { "0E1012" } else { "E6EDF2" }
+        let middle = y + ROW_BOX / 2u64
+        if rows[index].active { out.push("{\\an4\\pos(${x},${middle})\\bord0\\shad0\\fnInter\\fs30\\1c&H${ink}&}✓\n") }
+        out.push("{\\an4\\pos(${x + MARK_WIDTH},${middle})\\q2\\clip(${x},${y},${x + MENU_WIDTH - 32u64},${y + ROW_BOX})\\bord0\\shad0\\fnInter\\fs30\\1c&H${ink}&}${plain(rows[index].name)}\n")
+        shown += 1u64
+    }
+    let arrow = "\\an5\\bord0\\shad0\\fnInter\\fs28\\1c&HAAB5BD&"
+    let centre = x + MENU_WIDTH / 2u64
+    if first > 0u64 { out.push("{${arrow}\\pos(${centre},${MENU_FIRST - 22u64})}▲\n") }
+    if first + shown < rows.len() { out.push("{${arrow}\\pos(${centre},${MENU_FIRST + MENU_ROWS * ROW_PITCH + 6u64})}▼\n") }
+    out
+}
+
+fn box(x: u64, y: u64, w: u64, h: u64, r: u64, ink: str, clear: u64) -> str {
+    "{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H${ink}&\\1a&H${hex_digits(clear)}&\\p1}${outline(x, y, w, h, r)}{\\p0}\n"
+}
+
+fn ring(x: u64, y: u64, w: u64, h: u64, r: u64) -> str {
+    "{\\an7\\pos(0,0)\\bord4\\shad0\\3c&H3DA3E8&\\1a&HFF&\\p1}${outline(x, y, w, h, r)}{\\p0}\n"
+}
+
+fn outline(x: u64, y: u64, w: u64, h: u64, r: u64) -> str {
+    let right = x + w
+    let low = y + h
+    if r == 0u64 { return "m ${x} ${y} l ${right} ${y} l ${right} ${low} l ${x} ${low}" }
+    "m ${x + r} ${y} l ${right - r} ${y} b ${right} ${y} ${right} ${y} ${right} ${y + r} l ${right} ${low - r} b ${right} ${low} ${right} ${low} ${right - r} ${low} l ${x + r} ${low} b ${x} ${low} ${x} ${low} ${x} ${low - r} l ${x} ${y + r} b ${x} ${y} ${x} ${y} ${x + r} ${y}"
+}

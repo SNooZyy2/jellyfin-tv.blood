@@ -1,0 +1,312 @@
+namespace hemogoblin
+
+fn watching(kind: str) -> State {
+    let s = new_state("http://jellyfin", "t")
+    s.outbox = Vec.new()
+    start_playback(mut s, Card { id: "a", title: "Film", kind: kind.clone() }, 0u64)
+    s.play.phase = .Running
+    heard(mut s, "{\"event\":\"file-loaded\"}")
+    s.outbox = Vec.new()
+    s.player_out = Vec.new()
+    s
+}
+
+test "keys from mpv become commands and show the time" {
+    let s = watching("Movie")
+    heard(mut s, "{\"event\":\"client-message\",\"args\":[\"hemogoblin\",\"right\"]}")
+    assert s.player_out[0u64] == "{\"command\":[\"seek\",\"30\",\"relative+exact\"]}"
+    assert s.play.overlay != 0u64
+    assert s.play.painted.contains("Film")
+    hide_overlay(mut s)
+    assert s.play.painted == ""
+}
+
+test "pause keeps the time on screen and is reported" {
+    let s = watching("Movie")
+    heard(mut s, "{\"event\":\"property-change\",\"name\":\"pause\",\"data\":true}")
+    hide_overlay(mut s)
+    assert s.play.painted != ""
+    assert s.outbox.len() == 1u64
+}
+
+test "the end of a playback reports the last position and reloads" {
+    let s = watching("Movie")
+    heard(mut s, "{\"event\":\"property-change\",\"name\":\"time-pos\",\"data\":42.5}")
+    finish_playback(mut s)
+    assert !s.playing
+    match s.outbox[0u64] {
+        .Playstate { kind, position, .. } => {
+            assert kind == .Stopped
+            assert position == 425000000u64
+        }
+        _ => assert false
+    }
+    assert s.outbox.len() > 1u64
+}
+
+test "a playback that never started says so" {
+    let s = new_state("http://jellyfin", "t")
+    start_playback(mut s, Card { id: "a", title: "Film" }, 0u64)
+    s.play.phase = .Running
+    finish_playback(mut s)
+    assert s.notice != ""
+}
+
+test "down opens the menu and back closes it without stopping" {
+    let s = watching("Movie")
+    s.audio = "de"
+    heard(mut s, "{\"event\":\"property-change\",\"name\":\"track-list\",\"data\":[{\"type\":\"video\",\"id\":1},{\"type\":\"audio\",\"id\":1,\"lang\":\"ger\",\"selected\":true},{\"type\":\"audio\",\"id\":2,\"lang\":\"eng\"},{\"type\":\"sub\",\"id\":1,\"lang\":\"eng\"}]}")
+    assert s.play.speech == .Preferred
+    s.player_out = Vec.new()
+    heard(mut s, "{\"event\":\"client-message\",\"args\":[\"hemogoblin\",\"down\"]}")
+    assert s.play.menu
+    heard(mut s, "{\"event\":\"client-message\",\"args\":[\"hemogoblin\",\"down\"]}")
+    s.player_out = Vec.new()
+    heard(mut s, "{\"event\":\"client-message\",\"args\":[\"hemogoblin\",\"ok\"]}")
+    assert s.player_out[0u64] == "{\"command\":[\"set\",\"aid\",\"2\"]}"
+    assert s.play.menu
+    heard(mut s, "{\"event\":\"client-message\",\"args\":[\"hemogoblin\",\"close\"]}")
+    assert !s.play.menu
+    assert s.playing
+    assert s.play.phase == .Running
+}
+
+test "access keys are removed from addresses" {
+    assert without_key("/a/b.srt?api_key=x") == "/a/b.srt"
+    assert without_key("/v.m3u8?A=1&ApiKey=x&B=2") == "/v.m3u8?A=1&B=2"
+}
+
+fn ready(mut s: State, transcoding: bool) {
+    let streams: Vec<Stream> = Vec.new()
+    apply(mut s, .PlaybackReady { item: "a", url: "u", source: "m", session: "n", streams: move streams, default_audio: 0u64, default_index: 0u64, transcoding })
+}
+
+test "a new level reports the old stream as stopped and loads the new one at the same place" {
+    let s = watching("Movie")
+    heard(mut s, "{\"event\":\"property-change\",\"name\":\"time-pos\",\"data\":42.5}")
+    set_quality(mut s, 480u64)
+    assert s.quality_changed
+    assert s.play.switching
+    s.outbox = Vec.new()
+    s.player_out = Vec.new()
+    ready(mut s, true)
+    assert s.play.from == 425000000u64
+    assert !s.play.started
+    assert s.outbox.len() == 1u64
+    assert s.player_out[1u64].contains("start=42,sid=no")
+}
+
+test "a level that cannot be fetched leaves the running one in the menu" {
+    let s = watching("Movie")
+    set_quality(mut s, 720u64)
+    ready(mut s, true)
+    set_quality(mut s, 480u64)
+    s.quality_changed = false
+    apply(mut s, .PlaybackRefused { item: "a" })
+    assert s.quality == 720u64
+    assert s.quality_changed
+    assert !s.play.switching
+    set_quality(mut s, 480u64)
+    apply(mut s, .Failed { asked: .PlaybackInfo { token: "t", item: "a", quality: 480u64, source: "m", audio: 0u64, burned: 0u64 }, status: 0u16 })
+    assert s.quality == 720u64
+}
+
+fn stream(index: u64, kind: str, language: str, codec: str, external: bool) -> Stream {
+    let delivery = if kind == "Subtitle" { if codec == "subrip" { "External" } else { "Encode" } } else { "" }
+    Stream { Index: index, Type: kind.clone(), Language: .Some(language.clone()), Title: .None, IsForced: .None, IsHearingImpaired: .None, IsExternal: .Some(external), Codec: .Some(codec.clone()), Channels: .None, DeliveryMethod: .Some(delivery), DeliveryUrl: .None }
+}
+
+fn converting() -> State {
+    let s = watching("Movie")
+    s.play.streams.push(stream(1u64, "Audio", "eng", "aac", false))
+    s.play.streams.push(stream(2u64, "Audio", "ger", "aac", false))
+    s.play.streams.push(stream(3u64, "Subtitle", "eng", "pgssub", false))
+    s.play.transcoding = true
+    s.play.default_index = 2u64
+    s.play.sound = 2u64
+    s.audio = "de"
+    s
+}
+
+test "a converted stream with the wrong language is asked for again with the german one" {
+    let s = converting()
+    apply_language_rule(mut s)
+    assert s.play.switching
+    match s.outbox[0u64] {
+        .PlaybackInfo { audio, burned, .. } => {
+            assert audio == 3u64
+            assert burned == 0u64
+        }
+        _ => assert false
+    }
+}
+
+test "a picture subtitle in a converted stream is burned in" {
+    let s = converting()
+    s.play.speech = .Preferred
+    select_tracks(mut s, 0u64, .Some(4u64))
+    match s.outbox[0u64] {
+        .PlaybackInfo { audio, burned, .. } => {
+            assert audio == 2u64
+            assert burned == 4u64
+        }
+        _ => assert false
+    }
+}
+
+test "stream numbers and player numbers match even with files next to the video" {
+    let s = watching("Movie")
+    s.play.streams.push(stream(0u64, "Subtitle", "fre", "subrip", true))
+    s.play.streams.push(stream(2u64, "Audio", "ger", "aac", false))
+    s.play.streams.push(stream(3u64, "Audio", "eng", "aac", false))
+    s.play.streams.push(stream(4u64, "Subtitle", "eng", "subrip", false))
+    assert index_id(s.play, true, 2u64) == 4u64
+    assert player_id(s.play, true, 4u64) == 2u64
+    assert index_id(s.play, false, 1u64) == 5u64
+    assert player_id(s.play, false, 5u64) == 1u64
+}
+
+test "the grid shows the new progress after playback" {
+    let s = watching("Movie")
+    s.grid.cards.push(Card { id: "a", title: "Film" })
+    s.play.duration = 100.0
+    s.play.position = 25.0
+    finish_playback(mut s)
+    assert s.grid.cards[0u64].progress == 0.25
+    assert s.grid.cards[0u64].position == 250000000u64
+}
+
+fn failed(mut s: State, move asked: Request, status: u16) {
+    apply(mut s, .Failed { asked: move asked, status })
+}
+
+fn playing_at(mut s: State, position: str) {
+    heard(mut s, "{\"event\":\"property-change\",\"name\":\"duration\",\"data\":200.0}")
+    heard(mut s, "{\"event\":\"property-change\",\"name\":\"time-pos\",\"data\":${position}}")
+}
+
+fn end_of_file(mut s: State) {
+    heard(mut s, "{\"event\":\"end-file\",\"reason\":\"eof\"}")
+    finish_playback(mut s)
+}
+
+fn stopped_at(s: State) -> u64 {
+    match s.outbox[0u64] {
+        .Playstate { kind, position, .. } => if kind == .Stopped { position } else { 0u64 }
+        _ => 0u64
+    }
+}
+
+test "an end of file in the middle of the film is not its end" {
+    let s = watching("Movie")
+    playing_at(mut s, "42.5")
+    end_of_file(mut s)
+    assert stopped_at(s) == 425000000u64
+    assert s.notice != ""
+}
+
+test "an end of file close to the end is the end" {
+    let s = watching("Movie")
+    playing_at(mut s, "197.0")
+    end_of_file(mut s)
+    assert stopped_at(s) == 2000000000u64
+    assert s.notice == ""
+}
+
+test "a skip past the end is the end" {
+    let s = watching("Movie")
+    playing_at(mut s, "180.0")
+    heard(mut s, "{\"event\":\"client-message\",\"args\":[\"hemogoblin\",\"right\"]}")
+    end_of_file(mut s)
+    assert stopped_at(s) == 2000000000u64
+}
+
+test "the title page starts at the new place right after playback" {
+    let s = watching("Movie")
+    s.title.card = s.play.card.clone()
+    s.title.button = 1u64
+    playing_at(mut s, "42.5")
+    finish_playback(mut s)
+    assert s.title.card.position == 425000000u64
+    assert s.title.button == 0u64
+}
+
+test "a failed home query leaves a waiting start alone" {
+    let s = new_state("http://jellyfin", "t")
+    start_playback(mut s, Card { id: "a", title: "Film" }, 0u64)
+    failed(mut s, .Resume { token: "t" }, 0u16)
+    assert s.playing
+    assert s.offline
+}
+
+fn progress_report() -> Request {
+    .Playstate { token: "t", kind: .Progress, item: "a", source: "m", session: "n", position: 0u64, paused: false, transcoding: false }
+}
+
+test "a failed progress report leaves a level change alone" {
+    let s = watching("Movie")
+    set_quality(mut s, 480u64)
+    failed(mut s, progress_report(), 0u16)
+    assert s.play.switching
+    assert s.quality == 480u64
+    failed(mut s, .PlaybackInfo { token: "t", item: "a", quality: 480u64, source: "m", audio: 0u64, burned: 0u64 }, 500u16)
+    assert !s.play.switching
+    assert s.quality == 0u64
+}
+
+test "a deleted title closes its page without calling jellyfin unreachable" {
+    let s = new_state("http://jellyfin", "t")
+    s.screen = .Home
+    open_title(mut s, Card { id: "a", title: "Film" })
+    failed(mut s, .Item { token: "t", id: "a" }, 404u16)
+    assert !s.offline
+    assert s.pages.len() == 0u64
+    assert s.notice != ""
+}
+
+test "a title that cannot be played says so and stays online" {
+    let s = new_state("http://jellyfin", "t")
+    start_playback(mut s, Card { id: "a", title: "Film" }, 0u64)
+    failed(mut s, .PlaybackInfo { token: "t", item: "a", quality: 0u64, source: "", audio: 0u64, burned: 0u64 }, 404u16)
+    assert !s.playing
+    assert !s.offline
+    assert s.notice != ""
+}
+
+fn ended_while_away(status: u16) -> State {
+    let s = watching("Movie")
+    playing_at(mut s, "42.5")
+    finish_playback(mut s)
+    let report = s.outbox[0u64].clone()
+    s.screen = .Home
+    s.outbox = Vec.new()
+    failed(mut s, move report, status)
+    s.outbox = Vec.new()
+    retry(mut s)
+    s
+}
+
+test "the end report is sent again until jellyfin takes it" {
+    assert stopped_at(ended_while_away(0u16)) == 425000000u64
+    assert stopped_at(ended_while_away(500u16)) == 425000000u64
+    assert stopped_at(ended_while_away(404u16)) == 0u64
+}
+
+test "no new round of questions while the last one is unanswered" {
+    let s = new_state("http://jellyfin", "t")
+    s.screen = .Home
+    s.busy = false
+    s.outbox = Vec.new()
+    retry_tick(mut s)
+    let sent = 0u64
+    while take_request(mut s).is_some() { sent += 1u64 }
+    retry_tick(mut s)
+    assert s.outbox.len() == 0u64
+    let answers = 0u64
+    while answers < sent {
+        failed(mut s, .Resume { token: "t" }, 0u16)
+        answers += 1u64
+    }
+    retry_tick(mut s)
+    assert s.outbox.len() == sent
+}

@@ -1,0 +1,271 @@
+namespace hemogoblin
+
+struct Wiring {
+    directory: str
+    device: str
+    player_folder: str
+    player_options: str
+    lang: Lang
+    audio: str
+}
+
+fn run(server: str, session: Session, lang: Lang, audio: str) -> u8 needs { ui.WindowHost, std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Random, std.sys.Clock, std.tasks.Tasks, http.Client } fails { std.sys.IoError } {
+    let (bell, ringer) = std.sys.Unix.pair_nonblocking()?
+    let requests = std.sync.Channel.new<Request>(0u64)
+    let events = std.sync.Channel.new<Event>(0u64)
+    let orders = std.sync.Channel.new<Order>(0u64)
+    let suggestions = std.sync.Channel.new<Request>(0u64)
+    let adviser = Jellyfin { server: server.clone(), device: session.device.clone(), lang }
+    let api = Jellyfin { server: server.clone(), device: session.device.clone(), lang }
+    let painter = Jellyfin { server: server.clone(), device: session.device.clone(), lang }
+    let second_painter = Jellyfin { server: server.clone(), device: session.device.clone(), lang }
+    let wiring = Wiring {
+        directory: state_directory(),
+        device: session.device.clone(),
+        player_folder: player_folder(),
+        player_options: std.sys.Env.var("HEMOGOBLIN_MPV_OPTIONS") ?? "",
+        lang,
+        audio: audio.clone(),
+    }
+    let code = 0u8
+    scope {
+        let worker = fork { serve(api, requests, events, ringer) }
+        let advice = fork { serve(adviser, suggestions, events, ringer) }
+        let first = fork { paint(painter, orders, events, ringer) }
+        let second = fork { paint(second_painter, orders, events, ringer) }
+        let hidden = session.hidden.clone() ?? Vec.new()
+        code = window_loop(server, session.token, session.quality ?? ORIGINAL, move hidden, draw_seed(), wiring, requests, suggestions, orders, events, bell)
+        std.sync.Channel.close(requests)
+        std.sync.Channel.close(orders)
+        std.sync.Channel.close(suggestions)
+        std.tasks.Task.join_ok(move worker)
+        std.sys.Process.exit(code)
+        std.tasks.Task.join_ok(move advice)
+        std.tasks.Task.join_ok(move first)
+        std.tasks.Task.join_ok(move second)
+    }
+    std.sync.Channel.release(move requests)
+    std.sync.Channel.release(move events)
+    std.sync.Channel.release(move orders)
+    std.sync.Channel.release(move suggestions)
+    hang_up(move bell)
+    hang_up(move ringer)
+    code
+}
+
+fn draw_seed() -> u64 needs { std.sys.Random } {
+    try {
+        let bytes = std.sys.Random.bytes(7u64)?
+        let seed = 0u64
+        let i = 0u64
+        while i < bytes.len() {
+            seed = seed * 256u64 + bytes[i].to_u64()
+            i += 1u64
+        }
+        seed
+    } catch {
+        std.os.Errno { .. } => 0u64
+    }
+}
+
+fn hang_up(move end: std.os.Fd) needs { std.sys.Net } {
+    try { std.sys.Net.close(move end)? } catch { std.sys.IoError { .. } => {} }
+}
+
+fn serve(api: Jellyfin, requests: std.sync.Channel<Request>, events: std.sync.Channel<Event>, ringer: std.os.Fd) needs { std.sys.Net, http.Client } {
+    loop {
+        try {
+            let request = requests.recv()?
+            deliver(events, ringer, perform(api, move request))
+        } catch {
+            std.sync.ChannelClosed { .. } => break
+        }
+    }
+}
+
+fn paint(api: Jellyfin, orders: std.sync.Channel<Order>, events: std.sync.Channel<Event>, ringer: std.os.Fd) needs { std.sys.Net, http.Client } {
+    loop {
+        try {
+            let order = orders.recv()?
+            deliver(events, ringer, fetch_picture(api, move order))
+        } catch {
+            std.sync.ChannelClosed { .. } => break
+        }
+    }
+}
+
+fn deliver(events: std.sync.Channel<Event>, ringer: std.os.Fd, move event: Event) needs { std.sys.Net } {
+    let ring = std.bytes.of_str("!")
+    let _ = events.try_send(move event)
+    try { std.sys.Net.send(ringer, ring.view_of())? } catch { std.sys.IoError { .. } => {} }
+}
+
+fn flush(mut s: State, requests: std.sync.Channel<Request>, suggestions: std.sync.Channel<Request>) {
+    loop {
+        match take_request(mut s) {
+            .Some(request) => {
+                if is_suggestion(request) {
+                    let _ = suggestions.try_send(move request)
+                } else {
+                    let _ = requests.try_send(move request)
+                }
+            }
+            .None => break
+        }
+    }
+}
+
+fn silence(bell: std.os.Fd) needs { std.os.Libc } {
+    let buffer: Vec<u8> = Vec.filled(64u64, 0u8)
+    loop {
+        try {
+            if std.os.Fd.read(bell, mut buffer[..])? == 0u64 { break }
+        } catch {
+            std.os.Errno { .. } => break
+        }
+    }
+}
+
+fn window_loop(
+    server: str,
+    token: str,
+    quality: u64,
+    move hidden: Vec<str>,
+    seed: u64,
+    wiring: Wiring,
+    requests: std.sync.Channel<Request>,
+    suggestions: std.sync.Channel<Request>,
+    orders: std.sync.Channel<Order>,
+    events: std.sync.Channel<Event>,
+    bell: std.os.Fd,
+) -> u8 needs { ui.WindowHost, std.os.Libc, std.sys.Fs, std.sys.Stdio, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    r.font(FONT_REGULAR, "Inter", 0u8)
+    r.font(FONT_STRONG, "Inter", 2u8)
+    let s = new_state(server, token)
+    s.quality = quality
+    s.home.hidden = move hidden
+    s.seed = seed
+    speak(mut s, wiring.lang, wiring.audio)
+    flush(mut s, requests, suggestions)
+    let bell_number = bell.borrow().raw_fd()
+    let opened = false
+    let engine = Engine {
+        folder: wiring.player_folder.clone(),
+        extra: wiring.player_options.clone(),
+        languages: player_languages(wiring.audio),
+        api: Jellyfin { server: server.clone(), device: wiring.device.clone(), lang: wiring.lang },
+    }
+    let covered = false
+    let status = 0u8
+    loop {
+        let again = r.next(
+            mut s,
+            { s, sh => declare(s, bell_number, mut sh) },
+            { _window, s, v => draw(s, mut v) },
+            { s, move msg, cmds => update(mut s, move msg, mut cmds) },
+        )
+        if !again { break }
+        if !opened {
+            if !r.is_open(ui.app.MAIN) {
+                status = 2u8
+                break
+            }
+            opened = true
+        }
+        silence(bell)
+        loop {
+            match events.try_recv() {
+                .Ok(event) => {
+                    upload(mut r, mut s, event)
+                    apply(mut s, move event)
+                    if !s.playing { r.invalidate_all() }
+                }
+                .Err(_) => break
+            }
+        }
+        if s.token_changed || s.quality_changed || s.hidden_changed {
+            s.token_changed = false
+            s.quality_changed = false
+            s.hidden_changed = false
+            try {
+                save_session(wiring.directory, Session { device: wiring.device.clone(), token: s.token.clone(), quality: .Some(s.quality), hidden: .Some(s.home.hidden.clone()) })?
+            } catch {
+                std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("hemogoblin: sign-in not saved, ${kind}")
+            }
+        }
+        record_starts(mut s, wiring.directory)
+        drive(mut s, mut engine)
+        if covered && !s.playing { r.invalidate_all() }
+        covered = s.playing
+        flush(mut s, requests, suggestions)
+        order_pictures(mut s, orders)
+    }
+    close_engine(move engine)
+    status
+}
+
+fn record_starts(mut s: State, directory: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let i = 0u64
+    while i < s.begun.len() {
+        try {
+            append_start(directory, s.begun[i].clone())?
+        } catch {
+            std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("hemogoblin: playback start not recorded, ${kind}")
+        }
+        i += 1u64
+    }
+    s.begun = Vec.new()
+}
+
+fn order_pictures(mut s: State, orders: std.sync.Channel<Order>) {
+    let wants = next_pictures(mut s)
+    let i = 0u64
+    while i < wants.len() {
+        let _ = orders.try_send(Order { token: s.token.clone(), want: wants[i].clone() })
+        i += 1u64
+    }
+}
+
+fn upload(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, event: Event) needs { ui.WindowHost } {
+    match event {
+        .PictureReady { key, pixels, width, height } => {
+            let _ = r.with_window(ui.app.MAIN) { sh =>
+                let id = sh.upload_image(pixels.view_of(), width.to_u64(), height.to_u64())
+                let image = Shown { id, width, height }
+                let backdrop = key.contains("/Backdrop/${BACKDROP_WIDTH.to_u32()}x")
+                let evicted = if backdrop { keep(mut s.backdrops, key, image) } else { keep(mut s.cards, key, image) }
+                match evicted {
+                    .Some(old) => sh.release_image(old)
+                    .None => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn declare(s: State, bell: i32, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    sh.window(ui.app.MAIN, "Hemogoblin", 1920.0, 1080.0)
+    sh.fd(bell, .Wake)
+    if s.playing {
+        if s.player_fd >= 0i32 { sh.fd(s.player_fd, .Wake) }
+        if s.play.phase == .Launching { sh.every("connect", std.time.millis(50), .Wake) }
+        if s.play.started { sh.every("progress", std.time.seconds(10), .Progress) }
+        if s.play.overlay != 0u64 && !s.play.paused { sh.every("hide-${s.play.overlay}", std.time.seconds(3), .HideOverlay) }
+    }
+    if s.screen == .Home && s.holding != 0u64 { sh.every("hold-${s.holding}", std.time.millis(500), .Held) }
+    if s.screen == .Home && s.search.due && !s.playing {
+        match top_page(s) {
+            .Some(page) => if page == .Search { sh.every("search-${s.search.edits}", std.time.millis(250), .Typed) }
+            .None => {}
+        }
+    }
+    if s.busy { return }
+    if s.offline {
+        sh.every("retry", std.time.seconds(3), .Retry)
+    } else if s.screen == .Code {
+        sh.every("poll", std.time.seconds(1), .Poll)
+    }
+}

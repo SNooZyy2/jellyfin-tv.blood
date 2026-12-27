@@ -1,0 +1,105 @@
+namespace hemogoblin
+
+const OPTIONS_OPEN: u64 = 0u64
+const OPTIONS_REMOVE: u64 = 1u64
+
+fn tidy_row(row: u64) -> bool {
+    row == ROW_RESUME || row == ROW_NEXT
+}
+
+fn tidy_card(s: State) -> Option<Card> {
+    if s.screen != .Home || s.playing || s.pages.len() > 0u64 || s.home.on_menu || !tidy_row(s.home.focus) { return .None }
+    selected(s.home)
+}
+
+fn press_ok(mut s: State) {
+    if s.options {
+        choose_option(mut s)
+        return
+    }
+    match tidy_card(s) {
+        .Some(card) => {
+            s.option_row = s.home.focus
+            s.option_card = move card
+            s.holds += 1u64
+            s.holding = s.holds
+        }
+        .None => select(mut s)
+    }
+}
+
+fn release_ok(mut s: State) {
+    if s.holding == 0u64 { return }
+    s.holding = 0u64
+    s.home.chosen = true
+    s.origin = row_origin(s.option_row)
+    let card = s.option_card.clone()
+    open_card(mut s, move card)
+}
+
+fn hold_options(mut s: State) {
+    if s.holding == 0u64 { return }
+    show_options(mut s)
+}
+
+fn show_options(mut s: State) {
+    s.holding = 0u64
+    s.home.chosen = true
+    s.options = true
+    s.option = OPTIONS_OPEN
+}
+
+fn open_options(mut s: State) {
+    s.holding = 0u64
+    match tidy_card(s) {
+        .Some(card) => {
+            s.option_row = s.home.focus
+            s.option_card = move card
+            show_options(mut s)
+        }
+        .None => {}
+    }
+}
+
+fn toggle_options(mut s: State) {
+    if s.options { s.options = false } else { open_options(mut s) }
+}
+
+fn choose_option(mut s: State) {
+    s.options = false
+    let card = s.option_card.clone()
+    if s.option == OPTIONS_OPEN {
+        s.origin = row_origin(s.option_row)
+        open_card(mut s, move card)
+    } else {
+        remove(mut s, s.option_row, move card)
+    }
+}
+
+fn remove(mut s: State, row: u64, move card: Card) {
+    outdate_rows(mut s.home)
+    drop_card(mut s.home, row, card.id)
+    if card.series != "" { hide(mut s, card.id) }
+    if row == ROW_RESUME {
+        s.outbox.push(.SetPosition { token: s.token.clone(), id: card.id.clone() })
+    }
+}
+
+fn removal_failed(mut s: State, id: str) {
+    if s.screen != .Home { return }
+    unhide(mut s, id.clone())
+    load_home(mut s)
+    s.notice = removal_failed_notice(s.lang)
+}
+
+fn hide(mut s: State, episode: str) {
+    if holds(s.home.hidden, episode) { return }
+    s.home.hidden.push(episode.clone())
+    s.hidden_changed = true
+}
+
+fn unhide(mut s: State, episode: str) {
+    if !holds(s.home.hidden, episode) { return }
+    forget(mut s.home.hidden, episode)
+    s.hidden_changed = true
+}

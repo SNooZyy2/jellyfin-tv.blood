@@ -1,0 +1,62 @@
+namespace hemogoblin
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    match s.screen {
+        .Home => {
+            match top_page(s) {
+                .None => draw_home(s, mut v)
+                .Some(page) => match page {
+                    .Grid => draw_grid(s, mut v)
+                    .Title => draw_title(s, mut v)
+                    .Series => draw_series(s, mut v)
+                    .Search => draw_search(s, mut v)
+                }
+            }
+            v.key(.Left, ui.Mods {}, .Left)
+            v.key(.Right, ui.Mods {}, .Right)
+            v.key(.Up, ui.Mods {}, .Up)
+            v.key(.Down, ui.Mods {}, .Down)
+            v.key(.Enter, ui.Mods {}, .Select)
+            v.key(.F { n: 12u8 }, ui.Mods {}, .Release)
+            v.key(.Char { ch: 99u32 }, ui.Mods {}, .Options)
+        }
+        _ => {
+            let page = v.style(ui.Style { bg: .Some(color(GROUND)), pad: ui.Insets.all(PAGE_MARGIN) })
+            v.col("page", ui.Box { h: .Fill, gap: 32.0, style: page }) { mut v =>
+                if s.screen == .Code { draw_sign_in(s, mut v) } else { draw_connecting(s, mut v) }
+            }
+        }
+    }
+    v.key(.Backspace, ui.Mods {}, .Back)
+    v.key(.Escape, ui.Mods {}, .Leave)
+}
+
+fn draw_brand(mut v: ui.View<Msg>) {
+    let accent = v.style(ui.Style { bg: .Some(color(ACCENT)) })
+    heading(mut v, "brand", "Hemogoblin", TITLE_SIZE)
+    v.rect("accent", ui.Box { w: .Fixed(ACCENT_WIDTH), h: .Fixed(ACCENT_HEIGHT), style: accent })
+}
+
+fn draw_connecting(s: State, mut v: ui.View<Msg>) {
+    draw_brand(mut v)
+    if s.offline {
+        heading(mut v, "offline", no_answer(s.lang), HEADLINE_SIZE)
+        body(mut v, "retry", keeps_trying(s.lang, s.server))
+    } else {
+        body(mut v, "connecting", connecting_label(s.lang))
+    }
+}
+
+fn color(value: u32) -> ui.Color {
+    ui.Color.from_rgb(value, 1.0)
+}
+
+fn heading(mut v: ui.View<Msg>, key: str, text: str, size: f32) {
+    let style = v.style(ui.Style { color: .Some(color(INK)), font: ui.Font.sized(size, FONT_REGULAR) })
+    v.text(key, text, style)
+}
+
+fn body(mut v: ui.View<Msg>, key: str, text: str) {
+    let style = v.style(ui.Style { color: .Some(color(SOFT_INK)), font: ui.Font.sized(BODY_SIZE, FONT_REGULAR) })
+    v.text(key, text, style)
+}

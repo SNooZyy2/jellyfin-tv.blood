@@ -1,0 +1,226 @@
+namespace hemogoblin
+
+fn browsing() -> State {
+    let s = new_state("http://jellyfin", "t")
+    apply(mut s, .SignedIn { name: "n" })
+    open_grid(mut s, "lib", "Movies", "Movie")
+    apply(mut s, .Faceted { library: "lib", genres: two("Drama", "Western"), years: span(1987u32, 2003u32) })
+    s
+}
+
+fn two(a: str, b: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    out.push(a.clone())
+    out.push(b.clone())
+    out
+}
+
+fn span(a: u32, b: u32) -> Vec<u32> {
+    let out: Vec<u32> = Vec.new()
+    out.push(a)
+    out.push(b)
+    out
+}
+
+fn filled(mut s: State) {
+    apply(mut s, .GridLoaded { stamp: s.grid.stamp, start: 0u64, total: 2u64, cards: pair("a", "b") })
+}
+
+fn pair(a: str, b: str) -> Vec<Card> {
+    let out: Vec<Card> = Vec.new()
+    out.push(Card { id: a.clone(), title: a.clone() })
+    out.push(Card { id: b.clone(), title: b.clone() })
+    out
+}
+
+test "up from the first row reaches the bar, down returns, reset shows only when something is set" {
+    let s = browsing()
+    filled(mut s)
+    move_focus(mut s, .Up)
+    assert s.grid.on_bar
+    assert bar_length(s.grid) == 4u64
+    move_focus(mut s, .Down)
+    assert !s.grid.on_bar
+    s.grid.unplayed = true
+    assert bar_length(s.grid) == 5u64
+}
+
+test "choosing a genre reloads from the start and drops answers for the old filter" {
+    let s = browsing()
+    filled(mut s)
+    let old = s.grid.stamp
+    move_focus(mut s, .Up)
+    move_focus(mut s, .Right)
+    select(mut s)
+    assert s.grid.choosing
+    assert s.grid.choice == 0u64
+    move_focus(mut s, .Down)
+    select(mut s)
+    assert s.grid.genre == "Drama"
+    assert s.grid.cards.len() == 0u64
+    assert s.grid.on_bar
+    apply(mut s, .GridLoaded { stamp: old, start: 0u64, total: 2u64, cards: pair("a", "b") })
+    assert s.grid.cards.len() == 0u64
+    apply(mut s, .GridLoaded { stamp: s.grid.stamp, start: 0u64, total: 0u64, cards: Vec.new() })
+    move_focus(mut s, .Down)
+    assert s.grid.on_bar
+}
+
+test "going back closes the list without a change, then leaves, and the grid opens with defaults again" {
+    let s = browsing()
+    move_focus(mut s, .Up)
+    select(mut s)
+    move_focus(mut s, .Down)
+    assert !go_back(mut s)
+    assert !s.grid.choosing
+    assert s.grid.sort == SORT_TITLE
+    assert s.pages.len() == 1u64
+    s.grid.decade = 1990u64
+    assert !go_back(mut s)
+    open_grid(mut s, "lib", "Movies", "Movie")
+    assert s.grid.decade == 0u64
+}
+
+test "the terms name sorting, genre, decade and unplayed" {
+    let g = Grid { sort: 3u64, genre: "Crime & Co", decade: 1990u64, unplayed: true }
+    assert grid_terms(g) == "&sortBy=CommunityRating,SortName&sortOrder=Descending,Ascending&genres=Crime%20%26%20Co&years=1990,1991,1992,1993,1994,1995,1996,1997,1998,1999&filters=IsUnplayed"
+}
+
+test "decades come from the years, newest first" {
+    let found = decades(span(1987u32, 2003u32))
+    assert found.len() == 2u64
+    assert found[0u64] == 2000u64
+    assert found[1u64] == 1980u64
+}
+
+fn sent(mut s: State) -> Vec<Request> {
+    let out: Vec<Request> = Vec.new()
+    let i = 0u64
+    while i < s.outbox.len() {
+        out.push(s.outbox[i].clone())
+        i += 1u64
+    }
+    s.outbox = Vec.new()
+    out
+}
+
+fn pages_asked(mut s: State) -> Vec<u64> {
+    let requests = sent(mut s)
+    let out: Vec<u64> = Vec.new()
+    let i = 0u64
+    while i < requests.len() {
+        match requests[i].clone() {
+            .GridPage { start, limit, .. } => {
+                out.push(start)
+                out.push(limit)
+            }
+            _ => {}
+        }
+        i += 1u64
+    }
+    out
+}
+
+fn facets_asked(mut s: State) -> u64 {
+    let requests = sent(mut s)
+    let count = 0u64
+    let i = 0u64
+    while i < requests.len() {
+        match requests[i].clone() {
+            .Facets { .. } => count += 1u64
+            _ => {}
+        }
+        i += 1u64
+    }
+    count
+}
+
+fn numbered(from: u64, to: u64) -> Vec<Card> {
+    let out: Vec<Card> = Vec.new()
+    let i = from
+    while i < to {
+        out.push(Card { id: "${i}", title: "${i}" })
+        i += 1u64
+    }
+    out
+}
+
+fn fail_grid(mut s: State, status: u16) {
+    let asked: Request = .GridPage { token: "t", library: "lib", kind: "Movie", start: s.grid.cards.len(), limit: GRID_BATCH, terms: "", stamp: s.grid.stamp }
+    apply(mut s, .Failed { asked: move asked, status })
+}
+
+test "with unplayed every batch starts at zero and titles seen meanwhile leave no gap" {
+    let s = browsing()
+    s.grid.unplayed = true
+    apply(mut s, .GridLoaded { stamp: s.grid.stamp, start: 0u64, total: 112u64, cards: numbered(0u64, 60u64) })
+    s.outbox = Vec.new()
+    request_more(mut s)
+    let asked = pages_asked(mut s)
+    assert asked[0u64] == 0u64
+    assert asked[1u64] == 120u64
+    apply(mut s, .GridLoaded { stamp: s.grid.stamp, start: 0u64, total: 100u64, cards: numbered(12u64, 112u64) })
+    assert s.grid.cards.len() == 112u64
+    assert s.grid.total == 112u64
+}
+
+test "the list is complete by the server's total, not by the number of cards" {
+    let s = browsing()
+    s.grid.unplayed = true
+    apply(mut s, .GridLoaded { stamp: s.grid.stamp, start: 0u64, total: 200u64, cards: numbered(0u64, 60u64) })
+    apply(mut s, .GridLoaded { stamp: s.grid.stamp, start: 0u64, total: 180u64, cards: numbered(20u64, 140u64) })
+    assert s.grid.cards.len() == 140u64
+    assert s.grid.total == 200u64
+}
+
+test "a failed first page asks again on the next move or OK" {
+    let s = browsing()
+    s.outbox = Vec.new()
+    fail_grid(mut s, 500u16)
+    assert s.grid.broken
+    assert !s.offline
+    move_focus(mut s, .Down)
+    assert !s.grid.broken
+    assert pages_asked(mut s).len() == 2u64
+    fail_grid(mut s, 500u16)
+    select(mut s)
+    assert pages_asked(mut s).len() == 2u64
+}
+
+test "failed filter lists are asked again when genre or decade opens" {
+    let s = browsing()
+    s.grid.genres = Vec.new()
+    s.grid.decades = Vec.new()
+    let asked: Request = .Facets { token: "t", library: "lib", kind: "Movie" }
+    apply(mut s, .Failed { asked: move asked, status: 500u16 })
+    s.outbox = Vec.new()
+    s.grid.on_bar = true
+    s.grid.button = BUTTON_DECADE
+    select(mut s)
+    assert facets_asked(mut s) == 1u64
+}
+
+test "after offline a grid below the title page catches up" {
+    let s = browsing()
+    fail_grid(mut s, 0u16)
+    assert s.offline
+    open_title(mut s, Card { id: "a", title: "a" })
+    s.outbox = Vec.new()
+    s.grid.genres = Vec.new()
+    s.grid.decades = Vec.new()
+    retry(mut s)
+    let requests = sent(mut s)
+    let grid = false
+    let facets = false
+    let i = 0u64
+    while i < requests.len() {
+        match requests[i].clone() {
+            .GridPage { .. } => grid = true
+            .Facets { .. } => facets = true
+            _ => {}
+        }
+        i += 1u64
+    }
+    assert grid
+    assert facets
+}

@@ -1,0 +1,172 @@
+namespace hemogoblin
+
+fn draw_home(s: State, mut v: ui.View<Msg>) {
+    let ground = v.style(ui.Style { bg: .Some(color(GROUND)) })
+    v.stack("home", ui.Box { w: .Fill, h: .Fill, style: ground }) { mut v =>
+        match selected(s.home) {
+            .Some(card) => draw_backdrop(s, card.backdrop.clone(), mut v)
+            .None => {}
+        }
+        if s.options {
+            draw_options(s, mut v)
+        } else {
+            draw_menu(s, mut v)
+            draw_summary(s, mut v)
+            draw_rows(s, mut v)
+        }
+    }
+}
+
+fn draw_menu(s: State, mut v: ui.View<Msg>) {
+    let x = PAGE_MARGIN - PILL_PADDING
+    if s.movies != "" {
+        x += draw_pill(mut v, "movies", movies_label(s.lang), x, MENU_TOP, s.home.on_menu && s.home.menu == 0u64, false) + MENU_GAP
+    }
+    if s.shows != "" {
+        x += draw_pill(mut v, "shows", shows_label(s.lang), x, MENU_TOP, s.home.on_menu && s.home.menu == 1u64, false) + MENU_GAP
+    }
+    let _ = draw_pill(mut v, "search", search_label(s.lang), x, MENU_TOP, s.home.on_menu && s.home.menu == 2u64, false)
+}
+
+fn draw_summary(s: State, mut v: ui.View<Msg>) {
+    match selected(s.home) {
+        .Some(card) => draw_lead(mut v, card)
+        .None => {
+            let at = open_at(mut v, "waiting", PAGE_MARGIN, HEADER_TOP)
+            body(mut v, "waiting", waiting_for_titles(s.lang, rows_loaded(s.home)))
+            v.end(move at)
+        }
+    }
+    if s.offline { draw_offline(s, mut v) } else if s.notice != "" { draw_notice(s, mut v) }
+}
+
+fn draw_lead(mut v: ui.View<Msg>, card: Card) {
+    let tagline_font = ui.Font.sized(TAGLINE_SIZE, FONT_STRONG)
+    let names = wrap(mut v, card.title, ui.Font.sized(NAME_SIZE, FONT_STRONG), HEADER_WIDTH, 2u64).len()
+    let taglines = wrap(mut v, card.tagline, tagline_font, HEADER_WIDTH, 2u64)
+    let at = open_at(mut v, "header", PAGE_MARGIN, HEADER_TOP)
+    let lines = v.open_col("header-lines", ui.Box { w: .Fixed(FACTS_WIDTH), gap: 16.0 })
+    draw_titled(mut v, card.title, HEADER_WIDTH, 2u64)
+    if taglines.len() > 0u64 {
+        let tagline = v.open_col("tagline", ui.Box {})
+        let i = 0u64
+        while i < taglines.len() {
+            let row = v.open_col_ix(i, ui.Box { h: .Fixed(TAGLINE_LEADING) })
+            line(mut v, "tagline-line", taglines[i].clone(), tagline_font, INK)
+            v.end(move row)
+            i += 1u64
+        }
+        v.end(move tagline)
+    }
+    let font = ui.Font.sized(FACTS_SIZE, FONT_REGULAR)
+    line(mut v, "facts", fit(mut v, card.facts, font, FACTS_WIDTH), font, SOFT_INK)
+    let overview = overview_lines(names, taglines.len())
+    if overview > 0u64 { draw_paragraph(mut v, "overview", card.overview, HEADER_WIDTH, overview, INK) }
+    v.end(move lines)
+    v.end(move at)
+}
+
+fn overview_lines(titles: u64, taglines: u64) -> u64 {
+    if taglines == 0u64 { return 3u64 }
+    let used = 2u64 * titles + taglines
+    if used < 6u64 { 6u64 - used } else { 0u64 }
+}
+
+fn draw_notice(s: State, mut v: ui.View<Msg>) {
+    let at = open_at(mut v, "notice", BACKDROP_LEFT, MENU_TOP)
+    body(mut v, "notice", s.notice.clone())
+    v.end(move at)
+}
+
+fn draw_options(s: State, mut v: ui.View<Msg>) {
+    let font = ui.Font.sized(HEADLINE_SIZE, FONT_STRONG)
+    let name = open_at(mut v, "options-name", PAGE_MARGIN, OPTIONS_TOP)
+    line(mut v, "options-title", fit(mut v, s.option_card.title, font, OPTIONS_WIDTH), font, INK)
+    v.end(move name)
+    let top = OPTIONS_TOP + OPTIONS_PITCH
+    let x = PAGE_MARGIN - PILL_PADDING
+    let remove = if s.option_row == ROW_RESUME { remove_from_resume(s.lang) } else { remove_from_next(s.lang) }
+    let _ = draw_pill(mut v, "option-open", open_label(s.lang), x, top, s.option == OPTIONS_OPEN, false)
+    let _ = draw_pill(mut v, "option-remove", remove, x, top + OPTIONS_PITCH, s.option == OPTIONS_REMOVE, false)
+}
+
+fn draw_offline(s: State, mut v: ui.View<Msg>) {
+    let at = open_at(mut v, "offline", BACKDROP_LEFT, MENU_TOP)
+    body(mut v, "offline", offline_notice(s.lang))
+    v.end(move at)
+}
+
+fn rows_loaded(h: Home) -> bool {
+    let i = 0u64
+    while i < h.rows.len() {
+        if !h.rows[i].loaded { return false }
+        i += 1u64
+    }
+    true
+}
+
+fn draw_rows(s: State, mut v: ui.View<Msg>) {
+    let clip = v.style(ui.Style { clip_children: true })
+    let area = ROWS_TOP - ROWS_HEADROOM
+    let width = v.width()
+    let height = v.height() - area
+    let at = open_at(mut v, "rows-at", 0.0, area)
+    let rows = v.open_stack("rows", ui.Box { w: .Fixed(width), h: .Fixed(height), style: clip })
+    let above = 0.0
+    let i = 0u64
+    while i < s.home.focus {
+        if s.home.rows[i].cards.len() > 0u64 { above += row_height(s.home.rows[i].wide) }
+        i += 1u64
+    }
+    let scroll = v.spring("scroll-${s.home.shifted}", above, ui.motion.SWIFT)
+    let top = above
+    let index = s.home.focus
+    while index < s.home.rows.len() {
+        if s.home.rows[index].cards.len() > 0u64 {
+            let y = top - scroll + ROWS_HEADROOM
+            draw_row(s, index, if y > 0.0 { y } else { 0.0 }, mut v)
+            top += row_height(s.home.rows[index].wide)
+        }
+        index += 1u64
+    }
+    v.end(move rows)
+    v.end(move at)
+}
+
+fn draw_row(s: State, index: u64, y: f32, mut v: ui.View<Msg>) {
+    let wide = s.home.rows[index].wide
+    let count = s.home.rows[index].cards.len()
+    let column = s.home.rows[index].column
+    let focused = index == s.home.focus && !s.home.on_menu
+    let title_font = ui.Font.sized(ROW_TITLE_SIZE, FONT_STRONG)
+    let heading = open_at(mut v, "row-title-${index}", PAGE_MARGIN, y)
+    line(mut v, "title", fit(mut v, s.home.rows[index].title, title_font, ROW_SPAN), title_font, INK)
+    v.end(move heading)
+    let shift = v.spring("shift-${index}", row_shift(count, column, wide), ui.motion.SWIFT)
+    let pitch = card_width(wide) + CARD_GAP
+    let first = (shift / pitch).to_u64()
+    let first = if first > 0u64 { first - 1u64 } else { 0u64 }
+    let top = y + ROW_TITLE_HEIGHT
+    let i = first
+    while i < count && i < first + 10u64 {
+        if !(focused && i == column) {
+            draw_home_card(s, mut v, index, i, shift, top, false)
+        }
+        i += 1u64
+    }
+    if focused {
+        draw_home_card(s, mut v, index, column, shift, top, true)
+    }
+}
+
+fn draw_home_card(s: State, mut v: ui.View<Msg>, row: u64, column: u64, shift: f32, y: f32, selected: bool) {
+    let wide = s.home.rows[row].wide
+    let card = s.home.rows[row].cards[column].clone()
+    let name = "${row}-${card.id}"
+    let pitch = card_width(wide) + CARD_GAP
+    let x = PAGE_MARGIN + v.spring("slot-${name}", column.to_f32() * pitch, ui.motion.SWIFT) - shift
+    draw_tile(s, mut v, card, wide, name, x, y, selected)
+    if wide {
+        draw_caption(mut v, name, card.title, card.detail, x, y + card_height(wide) + 20.0, card_width(wide))
+    }
+}

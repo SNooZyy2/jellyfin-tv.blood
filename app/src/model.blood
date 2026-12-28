@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 struct Picture {
     item: str = ""

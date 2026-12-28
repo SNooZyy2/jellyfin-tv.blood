@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 test "a start without token asks for a code" {
     let s = new_state("http://jellyfin", "")

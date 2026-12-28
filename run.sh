@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly IMAGE="hemogoblin-build"
-readonly CACHE="hemogoblin-cache"
-readonly STATE="hemogoblin-state"
+readonly IMAGE="jellyfin-tv-build"
+readonly CACHE="jellyfin-tv-cache"
+readonly STATE="jellyfin-tv-state"
 
 here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
-server="${HEMOGOBLIN_JELLYFIN:-}"
+server="${JELLYFIN_TV_SERVER:-}"
 if [[ -z $server ]]; then
-  printf 'run.sh: set HEMOGOBLIN_JELLYFIN to your Jellyfin server, for example HEMOGOBLIN_JELLYFIN=http://jellyfin.local:8096\n' >&2
+  printf 'run.sh: set JELLYFIN_TV_SERVER to your Jellyfin server, for example JELLYFIN_TV_SERVER=http://jellyfin.local:8096\n' >&2
   exit 64
 fi
 runtime="${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}"
@@ -22,16 +22,16 @@ docker run --rm --user "$user" --cap-drop ALL --security-opt no-new-privileges \
   "$IMAGE" bash /src/tests/build.sh --no-tests
 
 options=(
-  --rm --init --name hemogoblin
+  --rm --init --name jellyfin-tv
   --user "$user" --cap-drop ALL --security-opt no-new-privileges
-  --tmpfs "/run/hemogoblin:uid=$(id -u),gid=$(id -g),mode=0700"
+  --tmpfs "/run/jellyfin-tv:uid=$(id -u),gid=$(id -g),mode=0700"
   -v "$CACHE:/cache:ro" -v "$STATE:/state"
   -v "$wayland:/run/host/wayland" -v "$here/session.sh:/session.sh:ro"
   --device /dev/dri
-  -e HOME=/run/hemogoblin -e XDG_RUNTIME_DIR=/run/hemogoblin -e XDG_STATE_HOME=/state
+  -e HOME=/run/jellyfin-tv -e XDG_RUNTIME_DIR=/run/jellyfin-tv -e XDG_STATE_HOME=/state
   -e WAYLAND_DISPLAY=/run/host/wayland -e "WLR_BACKENDS=${WLR_BACKENDS:-wayland}" -e WLR_LIBINPUT_NO_DEVICES=1
-  -e "HEMOGOBLIN_JELLYFIN=$server" -e "HEMOGOBLIN_MPV_OPTIONS=${HEMOGOBLIN_MPV_OPTIONS:-}"
-  -e "HEMOGOBLIN_LANG=${HEMOGOBLIN_LANG:-}" -e "HEMOGOBLIN_AUDIO=${HEMOGOBLIN_AUDIO:-}"
+  -e "JELLYFIN_TV_SERVER=$server" -e "JELLYFIN_TV_MPV_OPTIONS=${JELLYFIN_TV_MPV_OPTIONS:-}"
+  -e "JELLYFIN_TV_LANG=${JELLYFIN_TV_LANG:-}" -e "JELLYFIN_TV_AUDIO=${JELLYFIN_TV_AUDIO:-}"
 )
 for node in /dev/dri/card* /dev/dri/renderD*; do
   options+=(--group-add "$(stat -c %g "$node")")
@@ -39,7 +39,7 @@ done
 if [[ -S $runtime/pulse/native ]]; then
   options+=(-v "$runtime/pulse:/run/host/pulse" -e PULSE_SERVER=unix:/run/host/pulse/native)
 else
-  printf 'run.sh: no PulseAudio socket, Hemogoblin runs without sound\n' >&2
+  printf 'run.sh: no PulseAudio socket, jellyfin-tv.blood runs without sound\n' >&2
 fi
 
 exec docker run "${options[@]}" "$IMAGE" cage -- sh /session.sh

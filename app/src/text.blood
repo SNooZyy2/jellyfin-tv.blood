@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 fn words(text: str) -> Vec<str> {
     let out: Vec<str> = Vec.new()

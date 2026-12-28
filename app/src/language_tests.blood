@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 test "the interface is english unless german is asked for" {
     assert language_of("") == .English

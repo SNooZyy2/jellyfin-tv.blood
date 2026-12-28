@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 fn movie_card(id: str, collection: str) -> Card {
     Card { id: id.clone(), title: id.clone(), kind: "Movie", collection: collection.clone() }

@@ -46,7 +46,7 @@ class PlaybackCase(unittest.TestCase):
 
     def socket(self):
         return (
-            Path(self.screen.environment["XDG_RUNTIME_DIR"]) / "hemogoblin" / "mpv.sock"
+            Path(self.screen.environment["XDG_RUNTIME_DIR"]) / "jellyfin-tv" / "mpv.sock"
         )
 
     def player(self):

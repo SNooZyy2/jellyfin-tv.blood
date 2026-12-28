@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 fn started() -> State {
     let s = new_state("http://jellyfin", "t")

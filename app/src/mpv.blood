@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 struct Engine {
     folder: str
@@ -14,7 +14,7 @@ struct Engine {
 const CONNECT_ATTEMPTS: u64 = 200u64
 const WOULD_BLOCK: i32 = 11i32
 
-const BINDINGS: str = "SPACE script-message hemogoblin toggle\nENTER script-message hemogoblin ok\nKP_ENTER script-message hemogoblin ok\nPLAYPAUSE script-message hemogoblin toggle\nLEFT script-message hemogoblin left\nRIGHT script-message hemogoblin right\nUP script-message hemogoblin up\nDOWN script-message hemogoblin down\nESC script-message hemogoblin close\nBS script-message hemogoblin close\nCLOSE_WIN script-message hemogoblin stop\n"
+const BINDINGS: str = "SPACE script-message jellyfin-tv toggle\nENTER script-message jellyfin-tv ok\nKP_ENTER script-message jellyfin-tv ok\nPLAYPAUSE script-message jellyfin-tv toggle\nLEFT script-message jellyfin-tv left\nRIGHT script-message jellyfin-tv right\nUP script-message jellyfin-tv up\nDOWN script-message jellyfin-tv down\nESC script-message jellyfin-tv close\nBS script-message jellyfin-tv close\nCLOSE_WIN script-message jellyfin-tv stop\n"
 
 fn socket_path(engine: Engine) -> str {
     std.path.join(engine.folder, "mpv.sock")
@@ -35,7 +35,7 @@ fn launch(mut engine: Engine) needs { std.sys.Fs, std.sys.Process } fails { std.
     if std.sys.Fs.exists(socket)? { std.sys.Fs.remove(socket)? }
     let program = std.sys.command("mpv")
     let options = [
-        "--no-config", "--no-terminal", "--idle=once", "--force-window=yes", "--fullscreen", "--title=Hemogoblin",
+        "--no-config", "--no-terminal", "--idle=once", "--force-window=yes", "--fullscreen", "--title=jellyfin-tv.blood",
         "--no-input-default-bindings", "--input-builtin-bindings=no", "--no-input-cursor", "--cursor-autohide=always",
         "--no-osc", "--osd-level=0", "--load-scripts=no", "--load-stats-overlay=no", "--load-console=no", "--ytdl=no",
         "--resume-playback=no", "--audio-display=no", "--hwdec=auto-safe", "--vo=gpu-next,gpu",

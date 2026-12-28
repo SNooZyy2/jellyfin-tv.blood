@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 @derive(std.Json) struct ImageTags { Primary: Option<str> }
 @derive(std.Json) struct UserData { PlayedPercentage: Option<f64>, PlaybackPositionTicks: Option<u64>, Played: Option<bool> }

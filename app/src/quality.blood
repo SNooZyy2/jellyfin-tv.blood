@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 const ORIGINAL: u64 = 0u64
 

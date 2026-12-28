@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 fn watching(kind: str) -> State {
     let s = new_state("http://jellyfin", "t")
@@ -13,7 +13,7 @@ fn watching(kind: str) -> State {
 
 test "keys from mpv become commands and show the time" {
     let s = watching("Movie")
-    heard(mut s, "{\"event\":\"client-message\",\"args\":[\"hemogoblin\",\"right\"]}")
+    heard(mut s, "{\"event\":\"client-message\",\"args\":[\"jellyfin-tv\",\"right\"]}")
     assert s.player_out[0u64] == "{\"command\":[\"seek\",\"30\",\"relative+exact\"]}"
     assert s.play.overlay != 0u64
     assert s.play.painted.contains("Film")
@@ -58,14 +58,14 @@ test "down opens the menu and back closes it without stopping" {
     heard(mut s, "{\"event\":\"property-change\",\"name\":\"track-list\",\"data\":[{\"type\":\"video\",\"id\":1},{\"type\":\"audio\",\"id\":1,\"lang\":\"ger\",\"selected\":true},{\"type\":\"audio\",\"id\":2,\"lang\":\"eng\"},{\"type\":\"sub\",\"id\":1,\"lang\":\"eng\"}]}")
     assert s.play.speech == .Preferred
     s.player_out = Vec.new()
-    heard(mut s, "{\"event\":\"client-message\",\"args\":[\"hemogoblin\",\"down\"]}")
+    heard(mut s, "{\"event\":\"client-message\",\"args\":[\"jellyfin-tv\",\"down\"]}")
     assert s.play.menu
-    heard(mut s, "{\"event\":\"client-message\",\"args\":[\"hemogoblin\",\"down\"]}")
+    heard(mut s, "{\"event\":\"client-message\",\"args\":[\"jellyfin-tv\",\"down\"]}")
     s.player_out = Vec.new()
-    heard(mut s, "{\"event\":\"client-message\",\"args\":[\"hemogoblin\",\"ok\"]}")
+    heard(mut s, "{\"event\":\"client-message\",\"args\":[\"jellyfin-tv\",\"ok\"]}")
     assert s.player_out[0u64] == "{\"command\":[\"set\",\"aid\",\"2\"]}"
     assert s.play.menu
-    heard(mut s, "{\"event\":\"client-message\",\"args\":[\"hemogoblin\",\"close\"]}")
+    heard(mut s, "{\"event\":\"client-message\",\"args\":[\"jellyfin-tv\",\"close\"]}")
     assert !s.play.menu
     assert s.playing
     assert s.play.phase == .Running
@@ -216,7 +216,7 @@ test "an end of file close to the end is the end" {
 test "a skip past the end is the end" {
     let s = watching("Movie")
     playing_at(mut s, "180.0")
-    heard(mut s, "{\"event\":\"client-message\",\"args\":[\"hemogoblin\",\"right\"]}")
+    heard(mut s, "{\"event\":\"client-message\",\"args\":[\"jellyfin-tv\",\"right\"]}")
     end_of_file(mut s)
     assert stopped_at(s) == 2000000000u64
 }

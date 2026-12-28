@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 fn sound(id: u64, language: str, selected: bool) -> Track {
     Track { audio: true, id, language: language.clone(), selected }

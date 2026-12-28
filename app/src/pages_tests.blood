@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 test "the grid moves by rows and ends at the last entry" {
     let g = Grid {}

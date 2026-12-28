@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 pub fn main() -> u8 needs { std.sys.Host } {
     provide { ui.WindowHost, std.os.Libc, std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
@@ -7,23 +7,23 @@ pub fn main() -> u8 needs { std.sys.Host } {
 }
 
 fn start() -> u8 needs { ui.WindowHost, std.os.Libc, std.sys.Host, std.tasks.Tasks, http.Client } {
-    let server = std.sys.Env.var("HEMOGOBLIN_JELLYFIN") ?? ""
+    let server = std.sys.Env.var("JELLYFIN_TV_SERVER") ?? ""
     if server == "" {
-        std.sys.Stdio.eprintln("hemogoblin: HEMOGOBLIN_JELLYFIN is not set")
+        std.sys.Stdio.eprintln("jellyfin-tv: JELLYFIN_TV_SERVER is not set")
         return 2u8
     }
     try {
         let session = load_session(state_directory())?
-        let lang = language_of(std.sys.Env.var("HEMOGOBLIN_LANG") ?? "")
-        let audio = audio_of(std.sys.Env.var("HEMOGOBLIN_AUDIO") ?? "", lang)
+        let lang = language_of(std.sys.Env.var("JELLYFIN_TV_LANG") ?? "")
+        let audio = audio_of(std.sys.Env.var("JELLYFIN_TV_AUDIO") ?? "", lang)
         run(server, session, lang, audio)?
     } catch {
         std.sys.IoError { path, kind } => {
-            std.sys.Stdio.eprintln("hemogoblin: $kind $path")
+            std.sys.Stdio.eprintln("jellyfin-tv: $kind $path")
             1u8
         }
         std.os.Errno { .. } => {
-            std.sys.Stdio.eprintln("hemogoblin: no randomness available")
+            std.sys.Stdio.eprintln("jellyfin-tv: no randomness available")
             1u8
         }
     }
@@ -31,13 +31,13 @@ fn start() -> u8 needs { ui.WindowHost, std.os.Libc, std.sys.Host, std.tasks.Tas
 
 fn player_folder() -> str needs { std.sys.Env } {
     let base = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
-    if base != "" { return std.path.join(base, "hemogoblin") }
+    if base != "" { return std.path.join(base, "jellyfin-tv") }
     state_directory()
 }
 
 fn state_directory() -> str needs { std.sys.Env } {
     let base = std.sys.Env.var("XDG_STATE_HOME") ?? ""
-    if base != "" { return std.path.join(base, "hemogoblin") }
+    if base != "" { return std.path.join(base, "jellyfin-tv") }
     let home = std.sys.Env.var("HOME") ?? ""
-    std.path.join(home, ".local/state/hemogoblin")
+    std.path.join(home, ".local/state/jellyfin-tv")
 }

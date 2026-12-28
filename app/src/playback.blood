@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 @derive(std.Json) struct DirectPlay { Type: str }
 @derive(std.Json) struct Conversion { Type: str, Context: str, Container: str, Protocol: str, VideoCodec: str, AudioCodec: str }
@@ -51,7 +51,7 @@ fn device_profile(level: u64) -> DeviceProfile {
         subtitles.push(SubtitleSupport { Format: external[j].clone(), Method: "External" })
         j += 1u64
     }
-    DeviceProfile { Name: "Hemogoblin mpv", MaxStreamingBitrate: bitrate_of(level), MaxStaticBitrate: bitrate_of(level), DirectPlayProfiles: move direct, TranscodingProfiles: move conversions, SubtitleProfiles: move subtitles, CodecProfiles: limits(level) }
+    DeviceProfile { Name: "jellyfin-tv.blood mpv", MaxStreamingBitrate: bitrate_of(level), MaxStaticBitrate: bitrate_of(level), DirectPlayProfiles: move direct, TranscodingProfiles: move conversions, SubtitleProfiles: move subtitles, CodecProfiles: limits(level) }
 }
 
 fn question(level: u64, source: str, audio: u64, burned: u64) -> PlaybackQuestion {

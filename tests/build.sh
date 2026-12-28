@@ -9,4 +9,4 @@ blood pkg fetch
 if [[ ${1:-} != --no-tests ]]; then
   blood test
 fi
-blood build
+blood build -o jellyfin-tv

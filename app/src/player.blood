@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 @derive(Copy, Eq) enum Phase { Preparing, Launching, Running, Closing }
 @derive(Copy, Eq) enum Report { Started, Progress, Stopped }
@@ -262,7 +262,7 @@ fn heard(mut s: State, text: str) {
         let event = text_of(message.event.clone())
         if event == "client-message" {
             match message.args {
-                .Some(args) => if args.len() == 2u64 && args[0u64] == "hemogoblin" { pressed(mut s, args[1u64].clone()) }
+                .Some(args) => if args.len() == 2u64 && args[0u64] == "jellyfin-tv" { pressed(mut s, args[1u64].clone()) }
                 .None => {}
             }
         } else if event == "property-change" {

@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 fn draw(s: State, mut v: ui.View<Msg>) {
     match s.screen {
@@ -33,7 +33,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
 
 fn draw_brand(mut v: ui.View<Msg>) {
     let accent = v.style(ui.Style { bg: .Some(color(ACCENT)) })
-    heading(mut v, "brand", "Hemogoblin", TITLE_SIZE)
+    heading(mut v, "brand", "jellyfin-tv.blood", TITLE_SIZE)
     v.rect("accent", ui.Box { w: .Fixed(ACCENT_WIDTH), h: .Fixed(ACCENT_HEIGHT), style: accent })
 }
 

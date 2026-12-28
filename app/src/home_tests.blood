@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 fn sample(count: u64) -> Vec<Card> {
     let cards: Vec<Card> = Vec.new()

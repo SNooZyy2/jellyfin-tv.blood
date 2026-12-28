@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 @derive(Copy, Eq) enum Page { Grid, Title, Series, Search }
 

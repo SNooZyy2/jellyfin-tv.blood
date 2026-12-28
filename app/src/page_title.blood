@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 fn draw_title(s: State, mut v: ui.View<Msg>) {
     let ground = v.style(ui.Style { bg: .Some(color(GROUND)) })

@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 @derive(Copy, Eq) enum Lang { English, German }
 
@@ -70,8 +70,8 @@ fn waiting_for_titles(lang: Lang, loaded: bool) -> str {
 fn loading_label(lang: Lang) -> str { pick(lang, "Loading …", "Wird geladen …") }
 fn connecting_label(lang: Lang) -> str { pick(lang, "Connecting to Jellyfin …", "Verbindung mit Jellyfin …") }
 fn no_answer(lang: Lang) -> str { pick(lang, "Jellyfin is not responding.", "Jellyfin antwortet nicht.") }
-fn keeps_trying(lang: Lang, server: str) -> str { pick(lang, "Hemogoblin keeps trying: ${server}", "Hemogoblin versucht es weiter: ${server}") }
-fn offline_notice(lang: Lang) -> str { pick(lang, "Jellyfin is not responding. Hemogoblin keeps trying.", "Jellyfin antwortet nicht. Hemogoblin versucht es weiter.") }
+fn keeps_trying(lang: Lang, server: str) -> str { pick(lang, "jellyfin-tv.blood keeps trying: ${server}", "jellyfin-tv.blood versucht es weiter: ${server}") }
+fn offline_notice(lang: Lang) -> str { pick(lang, "Jellyfin is not responding. jellyfin-tv.blood keeps trying.", "Jellyfin antwortet nicht. jellyfin-tv.blood versucht es weiter.") }
 fn enter_code(lang: Lang) -> str { pick(lang, "Enter this code in Jellyfin under Quick Connect.", "Gib diesen Code in Jellyfin unter Quick Connect ein.") }
 
 fn start_failed(lang: Lang) -> str { pick(lang, "Playback could not be started.", "Die Wiedergabe ließ sich nicht starten.") }

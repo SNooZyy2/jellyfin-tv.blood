@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 enum Request {
     Me { token: str },

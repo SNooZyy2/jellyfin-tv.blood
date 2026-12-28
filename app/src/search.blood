@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 const KEY_COLUMNS: u64 = 6u64
 const CHARACTER_KEYS: u64 = 40u64

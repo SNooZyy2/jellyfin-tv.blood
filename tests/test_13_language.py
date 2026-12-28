@@ -26,7 +26,7 @@ class Heard(PlaybackCase):
 
     def introduced_as(self, name):
         header = self.device()[0]["headers"]["Authorization"]
-        self.assertIn('Client="Hemogoblin"', header)
+        self.assertIn('Client="jellyfin-tv.blood"', header)
         self.assertIn(f'Device="{name}"', header)
 
 

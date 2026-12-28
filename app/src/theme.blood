@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 const GROUND: u32 = 0x12100eu32
 const INK: u32 = 0xf2ede6u32

@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 const OPTIONS_OPEN: u64 = 0u64
 const OPTIONS_REMOVE: u64 = 1u64

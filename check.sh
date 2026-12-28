@@ -2,8 +2,8 @@
 set -euo pipefail
 
 readonly JELLYFIN_IMAGE="jellyfin/jellyfin:12.1@sha256:78d3ea1207d1322471fcac39a614f004f2ccf7e878f95ab2977d752f07e4dd7e"
-readonly IMAGE="hemogoblin-build"
-readonly CACHE="hemogoblin-cache"
+readonly IMAGE="jellyfin-tv-build"
+readonly CACHE="jellyfin-tv-cache"
 
 here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 
@@ -15,10 +15,10 @@ case "${1:-}" in
 esac
 pattern="${1:-}"
 
-network="hemogoblin-net-$$"
-media="hemogoblin-media-$$"
-server="hemogoblin-jellyfin-$$"
-runner="hemogoblin-check-$$"
+network="jellyfin-tv-net-$$"
+media="jellyfin-tv-media-$$"
+server="jellyfin-tv-jellyfin-$$"
+runner="jellyfin-tv-check-$$"
 user="$(id -u):$(id -g)"
 
 cleanup() {
@@ -49,8 +49,8 @@ docker run --rm --name "$runner" --network "$network" --user "$user" \
   -v "$here/session.sh:/src/session.sh:ro" \
   -v "$CACHE:/cache" -v "$here/results:/results" \
   -e HOME=/cache/home -e PYTHONDONTWRITEBYTECODE=1 \
-  -e HEMOGOBLIN_BINARY=/cache/app/hemogoblin -e HEMOGOBLIN_RESULTS=/results \
-  -e HEMOGOBLIN_JELLYFIN=http://jellyfin:8096 -e "HEMOGOBLIN_PATTERN=$pattern" \
+  -e JELLYFIN_TV_BINARY=/cache/app/jellyfin-tv -e JELLYFIN_TV_RESULTS=/results \
+  -e JELLYFIN_TV_SERVER=http://jellyfin:8096 -e "JELLYFIN_TV_PATTERN=$pattern" \
   "$IMAGE" bash -c 'bash /src/tests/build.sh && python3 /src/tests/run.py' || {
   docker logs "$server" >"$here/results/jellyfin.log" 2>&1 || true
   false

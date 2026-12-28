@@ -5,7 +5,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-CLIENT = 'MediaBrowser Client="Hemogoblin-Check", Device="Check", DeviceId="hemogoblin-check", Version="1"'
+CLIENT = 'MediaBrowser Client="jellyfin-tv.blood-Check", Device="Check", DeviceId="jellyfin-tv-check", Version="1"'
 
 
 class Jellyfin:

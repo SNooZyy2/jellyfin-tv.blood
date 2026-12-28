@@ -7,11 +7,11 @@ from screen import Screen
 from jellyfin import Jellyfin
 from proxy import Proxy
 
-BINARY = Path(os.environ["HEMOGOBLIN_BINARY"])
-OUTPUT = Path(os.environ["HEMOGOBLIN_RESULTS"])
+BINARY = Path(os.environ["JELLYFIN_TV_BINARY"])
+OUTPUT = Path(os.environ["JELLYFIN_TV_RESULTS"])
 
-server = Jellyfin(os.environ["HEMOGOBLIN_JELLYFIN"])
-proxy = Proxy(os.environ["HEMOGOBLIN_JELLYFIN"], 8765)
+server = Jellyfin(os.environ["JELLYFIN_TV_SERVER"])
+proxy = Proxy(os.environ["JELLYFIN_TV_SERVER"], 8765)
 
 
 class Client:
@@ -19,7 +19,7 @@ class Client:
         self.language = language
         self.audio = audio
         self.state = Path(tempfile.mkdtemp(prefix="state-"))
-        self.directory = self.state / "hemogoblin"
+        self.directory = self.state / "jellyfin-tv"
         self.session = self.directory / "session.json"
         self.screen = None
         self.starts = 0
@@ -27,11 +27,11 @@ class Client:
     def start(self, program=BINARY):
         self.starts += 1
         settings = {
-            "HEMOGOBLIN_JELLYFIN": proxy.url,
+            "JELLYFIN_TV_SERVER": proxy.url,
             "XDG_STATE_HOME": str(self.state),
-            "HEMOGOBLIN_LANG": self.language,
-            "HEMOGOBLIN_AUDIO": self.audio,
-            "HEMOGOBLIN_MPV_OPTIONS": "--vo=gpu --gpu-sw=yes --gpu-dumb-mode=yes --ao=null --hwdec=no",
+            "JELLYFIN_TV_LANG": self.language,
+            "JELLYFIN_TV_AUDIO": self.audio,
+            "JELLYFIN_TV_MPV_OPTIONS": "--vo=gpu --gpu-sw=yes --gpu-dumb-mode=yes --ao=null --hwdec=no",
         }
         self.screen = Screen(
             program, OUTPUT, settings, log=f"app-{self.state.name}-{self.starts}.log"

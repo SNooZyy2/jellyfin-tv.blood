@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 @derive(std.Json) struct Session { device: str, token: str, quality: Option<u64>, hidden: Option<Vec<str>> }
 @derive(std.Json) struct Start { date: str, origin: str }

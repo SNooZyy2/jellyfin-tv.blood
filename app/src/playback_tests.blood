@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 fn answered_with(direct: str, transcoding: str, delivery: str) -> Event {
     let json = "{\"PlaySessionId\":\"n\",\"MediaSources\":[{\"Id\":\"m\",\"SupportsDirectPlay\":${direct},\"TranscodingUrl\":\"${transcoding}\",\"MediaStreams\":[{\"Index\":0,\"Type\":\"Subtitle\",\"IsExternal\":true,\"DeliveryMethod\":\"External\",\"DeliveryUrl\":\"${delivery}\"}]}]}"

@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 const SORT_TITLE: u64 = 0u64
 const BUTTON_SORT: u64 = 0u64

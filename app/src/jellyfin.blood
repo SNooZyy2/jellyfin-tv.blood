@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 @derive(std.Json) struct QuickConnectReply { Code: str, Secret: str, Authenticated: bool }
 @derive(std.Json) struct QuickConnectSecret { Secret: str }
@@ -20,7 +20,7 @@ const SUGGESTION_TIMEOUT: u64 = 30000u64
 const SUGGESTION_FIELDS: str = "fields=Overview,Taglines,ProviderIds"
 
 fn authorization(api: Jellyfin, token: str) -> str {
-    let value = "MediaBrowser Client=\"Hemogoblin\", Device=\"${device_name(api.lang)}\", DeviceId=\"${api.device}\", Version=\"0.1.0\""
+    let value = "MediaBrowser Client=\"jellyfin-tv.blood\", Device=\"${device_name(api.lang)}\", DeviceId=\"${api.device}\", Version=\"0.1.0\""
     if token != "" {
         value.push(", Token=\"")
         value.push(token)

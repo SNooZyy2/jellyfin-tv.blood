@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 fn draw_backdrop(s: State, picture: Picture, mut v: ui.View<Msg>) {
     let key = picture_key(picture, BACKDROP_WIDTH.to_u32(), BACKDROP_HEIGHT.to_u32())

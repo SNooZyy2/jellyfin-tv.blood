@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 const PICK_LEAST: u64 = 3u64
 const PICK_MOST: u64 = 20u64

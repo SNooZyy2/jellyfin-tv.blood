@@ -18,7 +18,7 @@ fit() {
 fit &
 watcher=$!
 status=0
-setsid "${HEMOGOBLIN_BINARY:-/cache/app/hemogoblin}" &
+setsid "${JELLYFIN_TV_BINARY:-/cache/app/jellyfin-tv}" &
 app=$!
 wait "$app" || status=$?
 kill -s KILL -- "-$app" 2>/dev/null || true

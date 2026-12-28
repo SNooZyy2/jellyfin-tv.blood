@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 const MENU_ENTRIES: u64 = 3u64
 const ROW_RESUME: u64 = 0u64

@@ -1,4 +1,4 @@
-namespace hemogoblin
+namespace jellyfin_tv
 
 struct Wiring {
     directory: str
@@ -23,7 +23,7 @@ fn run(server: str, session: Session, lang: Lang, audio: str) -> u8 needs { ui.W
         directory: state_directory(),
         device: session.device.clone(),
         player_folder: player_folder(),
-        player_options: std.sys.Env.var("HEMOGOBLIN_MPV_OPTIONS") ?? "",
+        player_options: std.sys.Env.var("JELLYFIN_TV_MPV_OPTIONS") ?? "",
         lang,
         audio: audio.clone(),
     }
@@ -192,7 +192,7 @@ fn window_loop(
             try {
                 save_session(wiring.directory, Session { device: wiring.device.clone(), token: s.token.clone(), quality: .Some(s.quality), hidden: .Some(s.home.hidden.clone()) })?
             } catch {
-                std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("hemogoblin: sign-in not saved, ${kind}")
+                std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("jellyfin-tv: sign-in not saved, ${kind}")
             }
         }
         record_starts(mut s, wiring.directory)
@@ -212,7 +212,7 @@ fn record_starts(mut s: State, directory: str) needs { std.sys.Fs, std.sys.Stdio
         try {
             append_start(directory, s.begun[i].clone())?
         } catch {
-            std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("hemogoblin: playback start not recorded, ${kind}")
+            std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("jellyfin-tv: playback start not recorded, ${kind}")
         }
         i += 1u64
     }
@@ -247,7 +247,7 @@ fn upload(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, event: Event) ne
 }
 
 fn declare(s: State, bell: i32, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
-    sh.window(ui.app.MAIN, "Hemogoblin", 1920.0, 1080.0)
+    sh.window(ui.app.MAIN, "jellyfin-tv.blood", 1920.0, 1080.0)
     sh.fd(bell, .Wake)
     if s.playing {
         if s.player_fd >= 0i32 { sh.fd(s.player_fd, .Wake) }
